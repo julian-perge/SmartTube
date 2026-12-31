@@ -64,6 +64,8 @@ test "DASH fixed duration counts and final durations" {
     check_dash(DashIndex.fixed(8, 3, 11, 5250000, 16, .Some(12)), 11, 375000,
         [(0, 2000000), (2000000, 3250000)], [(-1, 11), (2000000, 12), (4000000, 12), (5250001, 12)])
     check_dash(DashIndex.fixed(8, 3, 11, 0, 16, .None), 11, 375000, [], [(-1, 11), (0, 11), (1, 11)])
+    check_dash(DashIndex.fixed(8, 3, 11, 0, 16, .Some(11)), 11, 375000, [(0, 0)],
+        [(-1, 11), (0, 11), (1, 11)])
     check_dash(DashIndex.timeline(8, 3, 11, []), 11, 375000, [], [(-1, 11), (0, 11), (1, 11)])
 }
 
