@@ -96,6 +96,14 @@ Pass one complete version 1 `sidx` box and its absolute byte position to [parse]
 
 Keep the playback request when choosing the segment. For the 100-second fixture, the 30-second request selects the segment at 25 seconds. The decoder still needs the original request to decide which pictures to display.
 
+### AVC initialization
+
+Pass the file prefix starting at byte zero to [read_initialization](../exoplayer-amzn-2.10.6/blood/init.blood). The first MiB must contain `ftyp`, `moov` and the direct version 1 `sidx` in that order. The result includes the parsed index and the byte position immediately after it. Each parameter set is a range in the same input, with an exclusive end. Prefix each range with an Annex B start code when preparing decoder input.
+
+The reader accepts one local, unencrypted `avc1` track with version 0 movie, track and media headers, empty sample tables and one matching track default. It requires four-byte NAL lengths, one sequence parameter set and one picture parameter set. It can skip optional `pasp`, `btrt` and movie `udta` boxes. It reads dimensions from the [visual sample entry](../exoplayer-amzn-2.10.6/library/core/src/main/java/com/google/android/exoplayer2/extractor/mp4/AtomParsers.java#L842). It leaves aspect ratio, rotation and decoding the parameter sets to later stages.
+
+Use the media timescale for sample timestamps. The segment index has its own timescale. A test uses different values so that interchanging them changes the result.
+
 ### AVC samples
 
 Pass the selected byte range, segment, track ID, track timescale and original request in microseconds to [read_fragment](../exoplayer-amzn-2.10.6/blood/fragment.blood). The caller supplies the track configuration and checks the file position. The reader uses the index for absolute byte positions and checks the track clock against both segment endpoints.

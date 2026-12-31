@@ -1,0 +1,118 @@
+namespace sidx
+
+@derive(Copy)
+pub struct ParameterSet {
+    pub start: u64
+    pub end: u64
+}
+
+pub struct Initialization {
+    pub index: Index
+    pub end: u64
+    pub track_id: u32
+    pub timescale: u32
+    pub width: u16
+    pub height: u16
+    pub sps: ParameterSet
+    pub pps: ParameterSet
+}
+
+priv fn atom(mut parent: std.bytes.Reader, name: str) -> Option<std.bytes.Reader> {
+    let start = parent.pos()
+    if parent.remaining() < 8 { return .None }
+    let bytes = parent.view_of()
+    let size = std.bytes.load_u32_be(bytes, start).to_u64()
+    if size < 8 || size > parent.remaining() || std.bytes.cmp(bytes[start + 4..start + 8], name) != .Equal { return .None }
+    if parent.skip(8).is_none() { return .None }
+    let .Some(body) = parent.take(size - 8) else { return .None }
+    .Some(std.bytes.Reader.new(body))
+}
+
+priv fn local_video(mut info: std.bytes.Reader) -> bool {
+    let .Some(vmhd) = atom(mut info, "vmhd") else { return false }
+    if vmhd.remaining() != 12 || vmhd.u32_be() != .Some(1) { return false }
+    let .Some(dinf) = atom(mut info, "dinf") else { return false }
+    let .Some(refs) = atom(mut dinf, "dref") else { return false }
+    if !dinf.is_empty() || refs.u32_be() != .Some(0) || refs.u32_be() != .Some(1) { return false }
+    let .Some(url) = atom(mut refs, "url ") else { return false }
+    refs.is_empty() && url.u32_be() == .Some(1) && url.is_empty()
+}
+
+priv fn empty_table(mut table: std.bytes.Reader, name: str) -> bool {
+    let .Some(entries) = atom(mut table, name) else { return false }
+    if name == "stsz" && entries.u32_be() != .Some(0) { return false }
+    entries.u64_be() == .Some(0) && entries.is_empty()
+}
+
+priv fn track_defaults(mut movie: std.bytes.Reader, id: u32) -> bool {
+    let .Some(extends) = atom(mut movie, "mvex") else { return false }
+    let .Some(defaults) = atom(mut extends, "trex") else { return false }
+    if !extends.is_empty() || defaults.remaining() != 24 || defaults.u32_be() != .Some(0) { return false }
+    defaults.u32_be() == .Some(id) && defaults.u32_be() == .Some(1)
+}
+
+priv fn parameter_set(mut config: std.bytes.Reader, end: u64, kind: u8) -> Option<ParameterSet> {
+    let size = (config.u16_be() ?? 0).to_u64()
+    let .Some(unit) = config.take(size) else { return .None }
+    if size < 2 || unit[0] & 0x9f != kind || unit[0] & 0x60 == 0 { return .None }
+    let limit = end - config.remaining()
+    .Some(ParameterSet { start: limit - size, end: limit })
+}
+
+pub fn read_initialization(data: [u8]) -> Option<Initialization> {
+    let file = std.bytes.Reader.new(data[0..std.num.min(data.len, 1048576)])
+    let .Some(ftyp) = atom(mut file, "ftyp") else { return .None }
+    if ftyp.remaining() < 8 || ftyp.remaining() % 4 != 0 { return .None }
+    let .Some(movie) = atom(mut file, "moov") else { return .None }
+    let .Some(mvhd) = atom(mut movie, "mvhd") else { return .None }
+    if mvhd.remaining() != 100 || mvhd.u32_be() != .Some(0) { return .None }
+    let .Some(track) = atom(mut movie, "trak") else { return .None }
+    let track_end = file.pos() - movie.remaining()
+    let .Some(tkhd) = atom(mut track, "tkhd") else { return .None }
+    if tkhd.remaining() != 84 || tkhd.u8() != .Some(0) || tkhd.skip(11).is_none() { return .None }
+    let id = tkhd.u32_be() ?? 0
+    if id == 0 { return .None }
+    let .Some(media) = atom(mut track, "mdia") else { return .None }
+    if !track.is_empty() { return .None }
+    let .Some(mdhd) = atom(mut media, "mdhd") else { return .None }
+    if mdhd.remaining() != 24 || mdhd.u32_be() != .Some(0) || mdhd.skip(8).is_none() { return .None }
+    let scale = mdhd.u32_be() ?? 0
+    if scale == 0 { return .None }
+    let .Some(handler) = atom(mut media, "hdlr") else { return .None }
+    if handler.remaining() < 24 || handler.u64_be() != .Some(0) || handler.u32_be() != .Some(0x76696465) { return .None }
+    let .Some(info) = atom(mut media, "minf") else { return .None }
+    if !media.is_empty() || !local_video(mut info) { return .None }
+    let .Some(table) = atom(mut info, "stbl") else { return .None }
+    if !info.is_empty() { return .None }
+    let .Some(descriptions) = atom(mut table, "stsd") else { return .None }
+    if descriptions.u32_be() != .Some(0) || descriptions.u32_be() != .Some(1) { return .None }
+    let .Some(video) = atom(mut descriptions, "avc1") else { return .None }
+    if !descriptions.is_empty() || video.u64_be() != .Some(1) || video.skip(16).is_none() { return .None }
+    let width = video.u16_be() ?? 0
+    let height = video.u16_be() ?? 0
+    if width == 0 || height == 0 || video.skip(50).is_none() { return .None }
+    let .Some(config) = atom(mut video, "avcC") else { return .None }
+    let config_end = track_end - table.remaining() - video.remaining()
+    if config.u8() != .Some(1) || config.skip(3).is_none() { return .None }
+    if config.u8() != .Some(0xff) || config.u8() != .Some(0xe1) { return .None }
+    let .Some(sps) = parameter_set(mut config, config_end, 7) else { return .None }
+    if config.u8() != .Some(1) { return .None }
+    let .Some(pps) = parameter_set(mut config, config_end, 8) else { return .None }
+    if !config.is_empty() { return .None }
+    if atom(mut video, "pasp") is .Some(aspect) {
+        if aspect.remaining() != 8 { return .None }
+    }
+    if atom(mut video, "btrt") is .Some(rate) {
+        if rate.remaining() != 12 { return .None }
+    }
+    if !video.is_empty() { return .None }
+    if !empty_table(mut table, "stts") || !empty_table(mut table, "stsc") { return .None }
+    if !empty_table(mut table, "stsz") || !empty_table(mut table, "stco") || !table.is_empty() { return .None }
+    if !track_defaults(mut movie, id) { return .None }
+    if !movie.is_empty() && (atom(mut movie, "udta").is_none() || !movie.is_empty()) { return .None }
+    let start = file.pos()
+    let .Some(header) = atom(mut file, "sidx") else { return .None }
+    if header.skip(4).is_none() || header.u32_be() != .Some(id) { return .None }
+    let .Some(index) = parse(data[start..file.pos()], start.to_i64()) else { return .None }
+    .Some(Initialization { index: index, end: file.pos(), track_id: id, timescale: scale, width: width, height: height, sps: sps, pps: pps })
+}
