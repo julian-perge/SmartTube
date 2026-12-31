@@ -57,6 +57,10 @@ test "round cumulative ticks to milliseconds and retain samples before the reque
     assert a.position == 620 && a.length == 12 && a.first_nal == 6
     assert b.position == 632 && b.length == 6 && b.first_nal == 1
     assert std.enc.hex_str(f.annex_b.view_of()) == "0000000106800000000165ab0000000141cd"
+    assert std.enc.hex_str(f.picture(0) ?? b"") == "0000000106800000000165ab"
+    assert std.enc.hex_str(f.picture(1) ?? b"") == "0000000141cd"
+    assert f.picture(2).is_none()
+    assert f.picture(std.u64.MAX).is_none()
     let requests: Vec<i64> = [std.i64.MIN, 333000, 333001, 666001, std.i64.MAX]
     for request in requests {
         let .Some(batch) = read_fragment(data, pair_segment(), 9, 3, request) else {
@@ -66,6 +70,36 @@ test "round cumulative ticks to milliseconds and retain samples before the reque
         assert batch.samples[0].decode_only == (request > 333000)
         assert batch.samples[1].decode_only == (request > 666000)
     }
+}
+
+test "reject missing or inconsistent picture ranges" {
+    let empty = Fragment { samples: [], annex_b: std.bytes.Bytes.new() }
+    assert empty.picture(0).is_none()
+    let .Some(f) = read_fragment(picture_pair(), pair_segment(), 9, 3, 0) else {
+        assert false
+        return
+    }
+    f.samples[0].position = -1
+    assert f.picture(0).is_none()
+    f.samples[0].position = 620
+    let positions: Vec<i64> = [std.i64.MIN, 619, 631, 633, std.i64.MAX]
+    for position in positions {
+        f.samples[1].position = position
+        assert f.picture(1).is_none()
+    }
+    f.samples[1].position = 632
+    f.samples[0].length = 11
+    assert f.picture(0).is_none()
+    assert f.picture(1).is_none()
+    f.samples[0].length = 12
+    let lengths: Vec<u64> = [0, 5, 7, std.u64.MAX]
+    for length in lengths {
+        f.samples[1].length = length
+        assert f.picture(1).is_none()
+    }
+    f.samples[1].length = 6
+    f.annex_b.truncate(17)
+    assert f.picture(1).is_none()
 }
 
 test "reject truncated boxes, trailing bytes and invalid run or NAL boundaries" {

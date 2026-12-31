@@ -1,0 +1,76 @@
+namespace sidx
+
+priv fn pair_init() -> Initialization {
+    let set = ParameterSet { start: 0, end: 0 }
+    Initialization { index: pair_index(), track_id: 9, timescale: 3, end: 0, width: 0, height: 0, sps: set, pps: set }
+}
+
+test "retry both pictures then release before the next fragment" {
+    let init = pair_init()
+    let data = pair_file()
+    let feed = Feed.new(init.index.seek(1333332))
+    assert !feed.submitted(120)
+    assert feed.load(data, init) is .Loaded(0, _, 2)
+    let positions: Vec<i64> = [120, 132]
+    for position in positions {
+        for _ in 0..3 {
+            assert feed.load([], init) is .Pending
+            let .Some((sample, bytes)) = feed.pending() else {
+                assert false
+                return
+            }
+            assert sample.position == position && sample.decode_only
+            assert std.enc.hex_str(bytes) == if position == 120 { "0000000106800000000165ab" } else { "0000000141cd" }
+            assert !feed.submitted(position + 1)
+        }
+        assert feed.submitted(position)
+        assert !feed.submitted(position)
+    }
+    assert feed.current.samples.is_empty() && feed.current.annex_b.is_empty()
+    for _ in 0..2 {
+        assert feed.load(data.view_of()[0..275], init) is .Truncated
+        assert feed.pending().is_none()
+    }
+    data[142] = 0
+    assert feed.load(data, init) is .Invalid
+    data[142] = 109
+    assert feed.load(data, init) is .Loaded(1, _, 2)
+    let .Some((key, _)) = feed.pending() else {
+        assert false
+        return
+    }
+    assert key.pts_us == 1333000 && key.decode_only
+    assert feed.submitted(258) && feed.submitted(270)
+    for _ in 0..3 {
+        assert feed.load([], init) is .End
+        assert feed.pending().is_none() && !feed.submitted(270)
+    }
+}
+
+test "replace a pending seek and preserve the cursor cutoff" {
+    let init = pair_init()
+    let data = pair_file()
+    let feed = Feed.new(init.index.seek(0))
+    assert feed.load(data, init) is .Loaded(0, _, 2)
+    assert feed.submitted(120)
+    for request in 1333333..=1333334 {
+        feed = Feed.new(init.index.seek(request.to_i64()))
+        assert feed.pending().is_none()
+        assert feed.load(data, init) is .Loaded(1, _, 2)
+        let .Some((key, _)) = feed.pending() else {
+            assert false
+            return
+        }
+        assert key.position == 258 && key.decode_only == (request != 1333333)
+    }
+    feed = Feed.new(init.index.seek(1999999))
+    assert feed.load(data, init) is .Loaded(1, _, 2)
+    for _ in 0..2 {
+        let .Some((sample, _)) = feed.pending() else {
+            assert false
+            return
+        }
+        assert sample.decode_only && feed.submitted(sample.position)
+    }
+    assert feed.load(data, init) is .End
+}
