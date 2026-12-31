@@ -1,2 +1,4 @@
 scenario	variant	abi	api	reference	observed	reason	evidence
 MAIN after process death	instrumented F-Droid debug vs local Blood media probe	arm64-v8a	34	Browse	Autoplay	The probe has one fixture and no Browse route	STATUS.md#blood-port-status
+Key 3 on a 100-second clip	MediaPlayer diagnostic	armeabi-v7a	17	Frame 300 at 30000 ms	First captured frame 502	The platform accepted 30000 ms but the next position sample was 50400 ms. The cause is unknown.	STATUS.md#blood-port-status
+Key 3 on a 100-second clip	MediaPlayer diagnostic	x86	17	Frame 300 at 30000 ms	First captured frame 501	The platform accepted 30000 ms but the next position sample was 50400 ms. The cause is unknown.	STATUS.md#blood-port-status
