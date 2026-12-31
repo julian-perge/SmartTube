@@ -68,15 +68,24 @@ sleep 4
 adb -s "$SERIAL" shell input keyevent KEYCODE_3
 sleep 0.5
 adb -s "$SERIAL" exec-out screencap -p >feedback.png
-adb -s "$SERIAL" logcat -d --pid="$(adb -s "$SERIAL" shell pidof dev.local.seekprobe)" MediaProbe:I '*:S'
+sleep 0.5
+adb -s "$SERIAL" exec-out screencap -p >feedback2.png
+sleep 2
+adb -s "$SERIAL" exec-out screencap -p >advance.png
+pid=$(adb -s "$SERIAL" shell pidof dev.local.seekprobe)
+adb -s "$SERIAL" logcat -d --pid="$pid" MediaProbe:I MediaPlayer:E MediaPlayerNative:E '*:S'
 ```
 
+Require `Status: ok` from each launch. A timeout can exit zero. Save every failed attempt. Reject a trial on a platform error, `trial_failed`, a missing toast, a black frame or a stalled counter during playback. A successful JNI call only records submission. Check later positions and frames.
+
 1. Watch the frame count advance. Check for a 0:30 toast, two reads of 100000, one successful seekTo, one notification and one handled request for 30000 ms. Android should finish code 10 with result 1 on down and 0 on up.
-2. Press Home and relaunch. Match release_ms to restore_ms and the seekTo argument. Playback should advance.
+2. Press Home and relaunch. Require the same PID. Match release_ms to restore_ms and the seekTo argument. Require duration 100000, playing=true and advancing positions and video frames.
 3. Press Right then 3. Focus 1 disables seeking. Expect no availability check or request during dispatch.
-4. Press Left then Center to pause at focus 0. Run `adb -s "$SERIAL" shell input keyevent --longpress KEYCODE_3`. Only the first down should seek. Repeat and up should finish with 0. Home and relaunch should preserve the paused frame at 30000.
+4. Press Left then Center to pause at focus 0. Run `adb -s "$SERIAL" shell input keyevent --longpress KEYCODE_3`. Only the first down should seek. Repeat and up should finish with 0. After Home and relaunch require the same PID, duration 100000, playing=false and the same visible paused frame at 30000. Check a fresh digit press after return.
 5. Press Right twice then 3. Focus 2 releases the player. Expect available=false without a duration read or request. Repeat the logcat command to inspect each case.
 
 Focus is visible in logs only. Restoration covers the same process and activity. This probe does not test process death, live streams, audio, hardware decoding, other targets or the production player.
+
+The player releases the fixture and stops accepting commands after an invalid sample. Save the trace before starting a new process. Use `adb -s "$SERIAL" shell am force-stop dev.local.seekprobe` on the verified guest to end a failed trial.
 
 After each run, [confirm ownership and shut down the disposable guest](../../.agents/skills/verify-smarttube/SKILL.md#cleanup). Compare the input clip hashes before comparing the two players. Encoder versions can change the output bytes.

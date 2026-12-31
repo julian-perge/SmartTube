@@ -155,7 +155,7 @@ bool probe_read(uint64_t handle, int32_t *duration, int32_t *position, bool *pla
         if ((*e)->PushLocalFrame(e, 16) == 0) {
             jclass cls = (*e)->GetObjectClass(e, r->player);
             *duration = (*e)->CallIntMethod(e, r->player, (*e)->GetMethodID(e, cls, "getDuration", "()I"));
-            if (!failed(e)) {
+            if (!failed(e) && *duration > 0) {
                 *position = (*e)->CallIntMethod(e, r->player, (*e)->GetMethodID(e, cls, "getCurrentPosition", "()I"));
                 if (!failed(e)) {
                     *playing = (*e)->CallBooleanMethod(e, r->player, (*e)->GetMethodID(e, cls, "isPlaying", "()Z"));
