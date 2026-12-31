@@ -64,6 +64,12 @@ Use the existing number-key seek case first. With number-key seeking enabled on 
 3. Build the [standalone ARM64 player](../tools/player/) and compare the installed players on the same silent H.264 clip. Keep an instrumented original separate from the unmodified package. Capture the measured duration, key consumption, requested seek, playback position and subsequent frames. Removing the diagnostic and its CI step leaves SmartTube's links and player untouched.
 4. Run `blood test` in [common/blood](../common/blood/) to check the first playback decision. The package has no production callers. Removing it and its workflow step leaves the original handler intact.
 
+## Player records
+
+Pass the selected profile's `video_player_data` to [`read_player_data`](../common/blood/lib.blood). A missing record returns `None`. For a present record, keep the input alive while using the view. Its `raw` member retains the entire string, including terminal separators and unknown fields.
+
+Use `len()` and `field(index)` for the zero-based positions that Java reads. Empty text and text made up entirely of characters through U+0020 have no fields. Otherwise the reader splits on the literal `%OB%`, keeps empty positions inside the record and drops trailing empty fields. An out-of-range lookup returns `None`. Keep the original text for migration because joining these fields cannot recover every delimiter.
+
 ## Number keys
 
 [PlayerData.restoreState](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerData.java#L782) reads `video_player_data` for the selected profile. Pass that record to [`enabled_from_player_data`](../common/blood/lib.blood) and use the result as the handler's `enabled` argument. Pass an empty string for a missing record. Field 43 is zero-based. Java splits on `%OB%` and drops trailing empty fields. A missing field enables seeking. An empty field followed by a nonempty one disables it. A present value must equal `true` ignoring case, with no whitespace trimming.

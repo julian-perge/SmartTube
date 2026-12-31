@@ -64,6 +64,44 @@ test "disabled, missing player and adjacent keys never read duration" {
     assert player.calls.is_empty()
 }
 
+test "null is absent while Java trim-empty data retains its text" {
+    assert read_player_data(.None).is_none()
+    for raw in ["", " ", "\t\r\n", "\x00\x1f ", "%OB%%OB%"] {
+        let input: Option<str> = .Some(raw.clone())
+        let .Some(record) = read_player_data(input) else { assert false; return }
+        assert record.raw == raw
+        assert record.len() == 0
+        assert record.field(0).is_none()
+    }
+}
+
+test "only literal player separators split the untrimmed text" {
+    let raw = "  雪,%ob%|%AR%&vi; %OB%%OB%0%OB%null%OB%%OB%"
+    let record = PlayerRecord.parse(raw)
+    assert record.raw == raw
+    assert record.len() == 4
+    assert record.field(0) == .Some("  雪,%ob%|%AR%&vi; ")
+    assert record.field(1) == .Some("")
+    assert record.field(2) == .Some("0")
+    assert record.field(3) == .Some("null")
+    assert record.field(4).is_none()
+    assert record.field(std.u64.MAX).is_none()
+    assert PlayerRecord.parse(" ").len() == 1
+}
+
+test "reserved and future player slots survive with their original positions" {
+    let gap = std.text.repeat("%OB%", 61)
+    let raw = "%OB%%OB%retired${gap}future%OB% %OB%"
+    let record = PlayerRecord.parse(raw)
+    assert record.raw == raw
+    assert record.len() == 65
+    assert record.field(0) == .Some("")
+    assert record.field(2) == .Some("retired")
+    assert record.field(63) == .Some("future")
+    assert record.field(64) == .Some(" ")
+    assert record.field(65).is_none()
+}
+
 test "missing and trailing empty seek fields default to enabled" {
     assert enabled_from_player_data("")
     assert enabled_from_player_data(" ")
