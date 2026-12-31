@@ -106,11 +106,19 @@ Use the media timescale for sample timestamps. The segment index has its own tim
 
 ### AVC samples
 
-Pass the selected byte range, segment, track ID, track timescale and original request in microseconds to [read_fragment](../exoplayer-amzn-2.10.6/blood/fragment.blood). The caller supplies the track configuration and checks the file position. The reader uses the index for absolute byte positions and checks the track clock against both segment endpoints.
+Pass the selected byte range, segment, track ID, track timescale and decode-only cutoff in microseconds to [read_fragment](../exoplayer-amzn-2.10.6/blood/fragment.blood). The caller supplies the track configuration and checks the file position. The reader uses the index for absolute byte positions and checks the track clock against both segment endpoints.
 
 The reader accepts one `moof` and one `mdat`, up to 16 MiB and 65,535 samples. It requires one track, a version 1 `tfdt`, `tfhd` flags `0x20038` and `trun` flags `0x205`. The first picture must be a sync picture. Later pictures must have increasing timestamps and no reordering. The reader handles four-byte AVC lengths, IDR and non-IDR slices and optional SEI units. It checks framing without decoding the slices.
 
-[ExoPlayer](../exoplayer-amzn-2.10.6/library/core/src/main/java/com/google/android/exoplayer2/extractor/mp4/FragmentedMp4Extractor.java#L1273) converts sample times to milliseconds before reporting them in microseconds. Keep every sample in decoder order and replace its NAL lengths with four-byte Annex B start codes. Suppress display only for timestamps strictly before the request. If every picture in a fragment precedes it, continue to the next fragment with the same request.
+[ExoPlayer](../exoplayer-amzn-2.10.6/library/core/src/main/java/com/google/android/exoplayer2/extractor/mp4/FragmentedMp4Extractor.java#L1273) converts sample times to milliseconds before reporting them in microseconds. Keep every sample in decoder order and replace its NAL lengths with four-byte Annex B start codes. Mark samples strictly before the cutoff as decode-only.
+
+### Reading across fragments
+
+Call [Index.seek](../exoplayer-amzn-2.10.6/blood/cursor.blood) with the requested time in microseconds. For each call to `Cursor.next`, pass the file starting at byte zero, the same index, track ID and media timescale. Start a new cursor for another file, track or seek.
+
+The [original queue](../exoplayer-amzn-2.10.6/library/core/src/main/java/com/google/android/exoplayer2/source/chunk/ChunkSampleStream.java#L582) clears the cutoff when the request equals the selected segment start. Otherwise it keeps the original request across all subsequent fragments. At 3 fps a segment starting at 1,333,333 us can have a keyframe timestamp of 1,333,000 us. An exact boundary seek keeps that picture. A seek one microsecond later skips it.
+
+`Loaded` returns the segment number, segment, sample metadata and Annex B bytes. Only a successful read advances the cursor. Retry a `Truncated` result with more input. An `Invalid` result means the segment or its contents failed validation. `End` means the index is exhausted, even if the final request had no eligible picture.
 
 ## Comparisons
 
