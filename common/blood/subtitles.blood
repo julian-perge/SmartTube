@@ -1,0 +1,39 @@
+namespace number_seek
+
+pub struct SubtitlePresentation {
+    previous: Option<str>,
+}
+
+pub fn SubtitlePresentation.new() -> SubtitlePresentation {
+    SubtitlePresentation { previous: .None }
+}
+
+pub fn SubtitlePresentation.on_cues(mut state: SubtitlePresentation, cues: [str]) -> Option<str> {
+    let shown: Option<str> = .None
+    for text in cues {
+        if text.ends_with("\n") || text.ends_with(" ") {
+            state.previous = .Some(text.clone())
+            continue
+        }
+
+        if text.contains("\n") {
+            let display = if state.previous is .Some(previous) && text.contains(previous) {
+                text.replace(previous, "").replace("\n", "")
+            } else {
+                text.clone()
+            }
+            let lines = std.text.split_views(text, "\n")
+            state.previous = .Some(if lines.len() == 2 { lines[1].to_owned() } else { text.clone() })
+            shown = .Some(display)
+        } else {
+            let display = if state.previous is .Some(previous) {
+                text.replace(previous, "")
+            } else {
+                text.clone()
+            }
+            state.previous = .Some(display.clone())
+            shown = .Some(display)
+        }
+    }
+    shown
+}

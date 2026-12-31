@@ -76,6 +76,12 @@ Pass the selected profile's `video_player_data` to [`read_player_data`](../commo
 
 Use `len()` and `field(index)` for the zero-based positions that Java reads. Empty text and text made up entirely of characters through U+0020 have no fields. Otherwise the reader splits on the literal `%OB%`, keeps empty positions inside the record and drops trailing empty fields. An out-of-range lookup returns `None`. Keep the original text for migration because joining these fields cannot recover every delimiter.
 
+## Subtitle text
+
+Use one [SubtitlePresentation](../common/blood/subtitles.blood) per subtitle manager. Call `on_cues` with the selected text cues in callback order. A cue ending in a space or line feed updates the previous text without emitting a cue. Other cues remove repeated text using that state. The view keeps the last emitted result.
+
+`Some("")` means an empty cue reached the view. `None` means no cue reached it. The previous text survives an empty callback. Keep the original manager and view for rendering, styles and bitmap cues. Removing this offline comparison leaves both unchanged.
+
 ## Number keys
 
 [PlayerData.restoreState](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerData.java#L782) reads `video_player_data` for the selected profile. Pass that record to [`enabled_from_player_data`](../common/blood/lib.blood) and use the result as the handler's `enabled` argument. Pass an empty string for a missing record. Field 43 is zero-based. Java splits on `%OB%` and drops trailing empty fields. A missing field enables seeking. An empty field followed by a nonempty one disables it. A present value must equal `true` ignoring case, with no whitespace trimming.

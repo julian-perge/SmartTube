@@ -1,0 +1,79 @@
+namespace number_seek
+
+test "subtitle reference A and B keep only the last emitted cue" {
+    let a = SubtitlePresentation.new()
+    assert a.on_cues([]).is_none()
+    assert a.on_cues(["A"]) == .Some("A")
+    assert a.on_cues(["P", "A"]) == .Some("A")
+    assert a.on_cues(["P", "Q", "B\nA\nC"]) == .Some("B\nA\nC")
+    assert a.on_cues(["P", "Q", "B\nA"]) == .Some("B\nA")
+    assert a.on_cues(["Q", "B\nD"]) == .Some("B\nD")
+    assert a.on_cues(["D"]) == .Some("")
+    assert a.on_cues([]).is_none()
+    assert a.on_cues(["P", "Q", "B\nA\nC"]) == .Some("B\nA\nC")
+
+    let b = SubtitlePresentation.new()
+    assert b.on_cues([]).is_none()
+    assert b.on_cues(["L", "S\nT"]) == .Some("S\nT")
+    assert b.on_cues(["L", "S\nT"]) == .Some("S\nT")
+    assert b.on_cues(["L", "T"]) == .Some("T")
+    assert b.on_cues([]).is_none()
+    assert b.on_cues([]).is_none()
+    assert b.on_cues(["L", "S\nT"]) == .Some("S\nT")
+}
+
+test "subtitle reference C D and E distinguish an empty view from empty text" {
+    let c = SubtitlePresentation.new()
+    assert c.on_cues([]).is_none()
+    assert c.on_cues([""]) == .Some("")
+    assert c.on_cues(["\n "]).is_none()
+    assert c.on_cues([" "]).is_none()
+    assert c.on_cues([" "]).is_none()
+    assert c.on_cues([]).is_none()
+    assert c.on_cues([]).is_none()
+    assert c.on_cues([""]) == .Some("")
+
+    let d = SubtitlePresentation.new()
+    assert d.on_cues([]).is_none()
+    assert d.on_cues([]).is_none()
+    assert d.on_cues([]).is_none()
+
+    let e = SubtitlePresentation.new()
+    assert e.on_cues(["Y"]) == .Some("Y")
+    assert e.on_cues(["X", "Y"]) == .Some("Y")
+    assert e.on_cues(["X"]) == .Some("X")
+    assert e.on_cues(["end\n"]).is_none()
+    assert e.on_cues([]).is_none()
+    assert e.on_cues(["X", "Y"]) == .Some("Y")
+}
+
+test "subtitle reference F carries the buffer across empty callbacks" {
+    let state = SubtitlePresentation.new()
+    assert state.on_cues(["a"]) == .Some("a")
+    assert state.on_cues(["a"]) == .Some("")
+    assert state.on_cues(["b "]).is_none()
+    assert state.on_cues([]).is_none()
+    assert state.on_cues(["b c"]) == .Some("c")
+    assert state.on_cues(["c\nd"]) == .Some("d")
+    assert state.on_cues(["de"]) == .Some("e")
+    assert state.on_cues(["a"]) == .Some("a")
+}
+
+test "subtitle suppressed and earlier cues update state in list order" {
+    let state = SubtitlePresentation.new()
+    assert state.on_cues(["take ", "take one", "hold\n"]) == .Some("one")
+    assert state.on_cues(["hold\nlast"]) == .Some("last")
+    assert state.on_cues(["lastlast"]) == .Some("")
+    assert state.on_cues(["\nnext"]) == .Some("next")
+    assert state.on_cues(["next\n\nend"]) == .Some("end")
+    assert state.on_cues(["next\n\nend!"]) == .Some("!")
+}
+
+test "subtitle replacement is literal and preserves Unicode and non-suffix whitespace" {
+    let state = SubtitlePresentation.new()
+    assert state.on_cues(["🌱.*雪"]) == .Some("🌱.*雪")
+    assert state.on_cues(["🌱.*雪🌱.*雪\r\t\u{a0}"]) == .Some("\r\t\u{a0}")
+    assert state.on_cues(["aa"]) == .Some("aa")
+    assert state.on_cues(["aaaaa"]) == .Some("a")
+    assert state.on_cues(["a\r\n\t終"]) == .Some("\r\t終")
+}
