@@ -94,6 +94,12 @@ For `SpeedUp` or `SpeedDown`, pass the current playback speed and both list sett
 
 ## Speed settings
 
+Run `blood pkg fetch` in `common` and check that `package.lock` stays unchanged. Run the frozen checks there for player controls, speed settings and search together.
+
+Create a [Reader](../common/rates/lib.blood) once. If setup returns `None`, the numeric matcher is unavailable. Pass the optional record from `read_player_data` to `Reader.decode`. Keep the record alongside the result. The result separates named channels from the unnamed entry, but only the record retains duplicate entries and their spelling.
+
+An invalid number defaults to 1 for the current and last rates or -1 inside a channel pair. A token that passes the numeric check can still fail conversion. On Android TV API 34, the original helper accepted `２`, `٢` and `२.५` as numeric and then threw. JDK 11 rejected all three at the numeric check. The reader reports `std.Malformed` on these inputs, even if the global flag would discard the current rate.
+
 Pass the decoded settings to [`SpeedPreferences.restore`](../common/blood/speed_preferences.blood). [PlayerData](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerData.java#L782) restores the global, video and channel flags independently from fields 21, 29 and 56. Only the global flag keeps the current rate from field 15. Otherwise playback starts at 1.0. Keep the last rate from field 48 and the named rates from field 57. A mode edit selects one mode or turns all three off. It keeps the named rates.
 
 A [channel lookup](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerData.java#L558) in channel mode changes the current rate. A missing channel selects 1.0. A later call without a channel returns the current rate. Neither lookup requests a save.

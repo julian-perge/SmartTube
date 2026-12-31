@@ -1,4 +1,5 @@
 scenario	variant	abi	api	reference	observed	reason	evidence
+Three Unicode speed tokens	Original Helpers on JDK 11 and Android TV	arm64-v8a	34	JDK 11 returned defaults	Android threw on float conversion and Blood returned Malformed	Only Android accepted these digits in the original numeric check	plan.md#speed-settings
 MAIN after process death	instrumented F-Droid debug vs local Blood media probe	arm64-v8a	34	Browse	Autoplay	The probe has one fixture and no Browse route	STATUS.md#blood-port-status
 Digit 3 from 100 seconds to end	Standalone decoder diagnostic	arm64-v8a	34	700 expected frame labels after seeking to frame 300	698 labels in the display trace despite 700 render requests	Unknown. Frames 898 and 950 were absent from the trace	plan.md#matching-decoder-output
 Digit 3 with the shared output queue	Standalone decoder diagnostic	arm64-v8a	34	700 expected frame labels after seeking to frame 300	699 labels and all 698 observed moving timestamps late	Unknown. Frame 312 was absent despite a successful render request	plan.md#matching-decoder-output
