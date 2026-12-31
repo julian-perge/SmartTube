@@ -1,0 +1,105 @@
+namespace reference
+
+priv const SUITE: str = "com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers.PlayerUIControllerTest"
+priv const SEEK: str = "numberKeySeekConsumesEvent"
+
+priv fn attribute(token: xml.Token, buf: [u8], name: str) -> str {
+    let .Some(attr) = token.attr_qualified(buf, name) else { return "" }
+    attr.value(buf)
+}
+
+priv fn successful_suite(token: xml.Token, buf: [u8]) -> bool {
+    token.named(buf, "testsuite") && attribute(token, buf, "name") == SUITE &&
+        attribute(token, buf, "tests") == "1" && attribute(token, buf, "skipped") == "0" &&
+        attribute(token, buf, "failures") == "0" && attribute(token, buf, "errors") == "0"
+}
+
+priv fn passed(report: [u8]) -> bool fails { xml.Error } {
+    let s = xml.Scanner.new()
+    s.try_push(report)?
+    s.finish()
+    let stack = Vec.new<str>()
+    let found = false
+    let closed = false
+    loop {
+        match s.next()? {
+            .NeedMore => return false,
+            .Eof => return closed && found && stack.is_empty(),
+            .Token { token } => {
+                let buf = s.buffer()
+                if token.kind is .EndTag {
+                    let .Ok(name) = try stack.pop() else { return false }
+                    if !token.named(buf, name) { return false }
+                    closed = stack.is_empty()
+                } else if token.kind is .StartTag || token.kind is .EmptyTag {
+                    if closed { return false }
+                    if stack.is_empty() {
+                        if token.kind is .EmptyTag || !successful_suite(token, buf) { return false }
+                    } else if token.named(buf, "testsuite") || token.named(buf, "skipped") ||
+                        token.named(buf, "failure") || token.named(buf, "error") {
+                        return false
+                    } else if token.named(buf, "testcase") {
+                        if stack.len() != 1 || found || attribute(token, buf, "name") != SEEK ||
+                            attribute(token, buf, "classname") != SUITE { return false }
+                        found = true
+                    }
+                    if token.kind is .StartTag {
+                        let .Ok(name) = try std.text.from_utf8_slice(token.qualified(buf)) else { return false }
+                        stack.push(name)
+                    }
+                }
+            },
+        }
+    }
+}
+
+priv fn matches(badging: str, variant: str) -> bool {
+    let native = if variant == "universal" { "'arm64-v8a' 'armeabi-v7a' 'x86'" } else { "'$variant'" }
+    let lines = badging.lines()
+    let identity = "package: name='app.smarttube.fdroid' versionCode='2497' versionName='33.07' "
+    !lines.is_empty() && lines[0].starts_with(identity) &&
+        lines.contains("sdkVersion:'21'") && lines.contains("targetSdkVersion:'34'") && lines.contains("native-code: $native")
+}
+
+priv fn verify(report: str, directory: str, aapt: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let .Ok(data) = try std.sys.Fs.read(report) else { return "cannot read $report" }
+    if !(passed(data) ?? false) { return "expected one passing $SUITE.$SEEK" }
+    let .Ok(entries) = try std.sys.Fs.list(directory) else { return "cannot list $directory" }
+    let apks = Vec.new<str>()
+    for entry in entries {
+        if entry.name.ends_with(".apk") { apks.push(entry.name.clone()) }
+    }
+    let variants = ["arm64-v8a", "armeabi-v7a", "x86", "universal"]
+    for variant in variants {
+        let file = "SmartTube_fdroid_33.07_$variant.apk"
+        if !apks.contains(file) { return "missing $file" }
+    }
+    if apks.len() != variants.len() { return "unexpected additional APK" }
+    for variant in variants {
+        let file = "SmartTube_fdroid_33.07_$variant.apk"
+        let cmd = std.sys.command(aapt)
+        std.sys.arg(mut cmd, "dump")
+        std.sys.arg(mut cmd, "badging")
+        std.sys.arg(mut cmd, "$directory/$file")
+        std.sys.timeout(mut cmd, 30000000000)
+        let .Ok(out) = try std.sys.Process.run_status(cmd) else { return "cannot run $aapt" }
+        if out.timed_out || !(out.status is .Code { code: 0 }) { return "aapt failed for $file" }
+        if !matches(out.stdout, variant) { return "wrong package, version, SDK or ABI for $file" }
+    }
+    ""
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 3 {
+        std.sys.Stdio.eprintln("usage: reference TEST_XML APK_DIRECTORY AAPT")
+        return 2
+    }
+    let issue = verify(args[0], args[1], args[2])
+    if !issue.is_empty() {
+        std.sys.Stdio.eprintln(issue)
+        return 1
+    }
+    std.sys.Stdio.eprintln("Verified $SUITE.$SEEK and four F-Droid debug APKs")
+    0
+}

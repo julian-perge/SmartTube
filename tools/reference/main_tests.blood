@@ -1,0 +1,45 @@
+namespace reference
+
+priv fn sample() -> str {
+    "<testsuite name='$SUITE' tests='1' skipped='0' failures='0' errors='0'><testcase classname='$SUITE' name='$SEEK'/></testsuite>"
+}
+
+test "only the requested passing Gradle case counts" {
+    let report = sample()
+    assert passed(report)?
+    assert !passed("")?
+    assert !passed(report.replace("skipped='0'", "skipped='1'"))?
+    assert !passed(report.replace("tests='1'", "tests='0'"))?
+    assert !passed(report.replace(SEEK, "different"))?
+    assert !passed(report.replace("</testsuite>", ""))?
+    assert !passed(report.replace("/>", ">"))?
+    assert !passed(report.replace("<testcase", "<properties><testcase").replace("/>", "/></properties>"))?
+    assert !passed("$report$report")?
+    assert !passed(report.replace("/>", "><skipped/></testcase>"))?
+    assert !passed(report.replace("failures='0'", "failures='1'"))?
+    assert !passed(report.replace("errors='0'", "errors='1'"))?
+}
+
+test "verify the declared ABI and the contents of universal" {
+    let header = "package: name='app.smarttube.fdroid' versionCode='2497' versionName='33.07' other='1'\nsdkVersion:'21'\ntargetSdkVersion:'34'\nnative-code: "
+    let x86 = "${header}'x86'"
+    assert matches(x86, "x86")
+    assert !matches(x86, "armeabi-v7a")
+    assert !matches(x86, "universal")
+    assert !matches(x86.replace("21", "22"), "x86")
+    assert !matches(x86.replace("fdroid", "beta"), "x86")
+    assert matches("${header}'arm64-v8a' 'armeabi-v7a' 'x86'", "universal")
+}
+
+test "a missing split and empty SDK tool output fail verification" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.write_text("result.xml", sample())?
+        std.sys.Fs.make_dir_all("apk")?
+        for abi in ["arm64-v8a", "armeabi-v7a", "universal"] {
+            std.sys.write_text("apk/SmartTube_fdroid_33.07_$abi.apk", "")?
+        }
+        assert verify("result.xml", "apk", "aapt") == "missing SmartTube_fdroid_33.07_x86.apk"
+        std.sys.write_text("apk/SmartTube_fdroid_33.07_x86.apk", "")?
+        assert verify("result.xml", "apk", "aapt").starts_with("wrong package")
+    }
+}
