@@ -53,17 +53,41 @@ priv fn passed(report: [u8]) -> bool fails { xml.Error } {
     }
 }
 
-priv fn matches(badging: str, variant: str) -> bool {
-    let native = if variant == "universal" { "'arm64-v8a' 'armeabi-v7a' 'x86'" } else { "'$variant'" }
-    let lines = badging.lines()
-    let identity = "package: name='app.smarttube.fdroid' versionCode='2497' versionName='33.07' "
-    !lines.is_empty() && lines[0].starts_with(identity) &&
-        lines.contains("sdkVersion:'21'") && lines.contains("targetSdkVersion:'34'") && lines.contains("native-code: $native")
+priv const VERSION: str = "33.07"
+
+priv struct Flavor {
+    name: str,
+    app_id: str,
+    minimum: str,
+    universal_x86: bool,
 }
 
-priv fn verify(report: str, directory: str, aapt: str) -> str needs { std.sys.Fs, std.sys.Process } {
+priv fn fdroid() -> Flavor {
+    Flavor { name: "fdroid", app_id: "app.smarttube.fdroid", minimum: "21", universal_x86: true }
+}
+
+priv fn filename(flavor: Flavor, abi: str) -> str {
+    "SmartTube_${flavor.name}_${VERSION}_$abi.apk"
+}
+
+priv fn matches(badging: str, abi: str, flavor: Flavor, debug: bool) -> bool {
+    let native = if abi != "universal" { "'$abi'" }
+        else if flavor.universal_x86 { "'arm64-v8a' 'armeabi-v7a' 'x86'" }
+        else { "'arm64-v8a' 'armeabi-v7a'" }
+    let lines = badging.lines()
+    let identity = "package: name='${flavor.app_id}' versionCode='2497' versionName='$VERSION' "
+    !lines.is_empty() && lines[0].starts_with(identity) && lines[0].contains(" compileSdkVersion='34'") &&
+        lines.contains("sdkVersion:'${flavor.minimum}'") && lines.contains("targetSdkVersion:'34'") &&
+        lines.contains("native-code: $native") && lines.contains("application-debuggable") == debug
+}
+
+priv fn check_seek(report: str) -> str needs { std.sys.Fs } {
     let .Ok(data) = try std.sys.Fs.read(report) else { return "cannot read $report" }
     if !(passed(data) ?? false) { return "expected one passing $SUITE.$SEEK" }
+    ""
+}
+
+priv fn check_folder(directory: str, aapt: str, flavor: Flavor, debug: bool) -> str needs { std.sys.Fs, std.sys.Process } {
     let .Ok(entries) = try std.sys.Fs.list(directory) else { return "cannot list $directory" }
     let apks = Vec.new<str>()
     for entry in entries {
@@ -71,12 +95,12 @@ priv fn verify(report: str, directory: str, aapt: str) -> str needs { std.sys.Fs
     }
     let variants = ["arm64-v8a", "armeabi-v7a", "x86", "universal"]
     for variant in variants {
-        let file = "SmartTube_fdroid_33.07_$variant.apk"
+        let file = filename(flavor, variant)
         if !apks.contains(file) { return "missing $file" }
     }
     if apks.len() != variants.len() { return "unexpected additional APK" }
     for variant in variants {
-        let file = "SmartTube_fdroid_33.07_$variant.apk"
+        let file = filename(flavor, variant)
         let cmd = std.sys.command(aapt)
         std.sys.arg(mut cmd, "dump")
         std.sys.arg(mut cmd, "badging")
@@ -84,22 +108,73 @@ priv fn verify(report: str, directory: str, aapt: str) -> str needs { std.sys.Fs
         std.sys.timeout(mut cmd, 30000000000)
         let .Ok(out) = try std.sys.Process.run_status(cmd) else { return "cannot run $aapt" }
         if out.timed_out || !(out.status is .Code { code: 0 }) { return "aapt failed for $file" }
-        if !matches(out.stdout, variant) { return "wrong package, version, SDK or ABI for $file" }
+        if !matches(out.stdout, variant, flavor, debug) {
+            return "wrong package, version, SDK, ABI or debug flag for $file"
+        }
+    }
+    ""
+}
+
+priv fn verify(report: str, directory: str, aapt: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let issue = check_seek(report)
+    if !issue.is_empty() { return issue }
+    check_folder(directory, aapt, fdroid(), true)
+}
+
+priv fn check_layout(directory: str, expected: Vec<str>) -> str needs { std.sys.Fs } {
+    let .Ok(entries) = try std.sys.Fs.list(directory) else { return "cannot list $directory" }
+    for entry in entries {
+        if entry.name.ends_with(".apk") { return "flattened APK in $directory collides across build types" }
+        if entry.kind is .Dir && !expected.contains(entry.name) { return "unexpected folder $directory/${entry.name}" }
+    }
+    ""
+}
+
+priv fn matrix(report: str, root: str, aapt: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let issue = check_seek(report)
+    if !issue.is_empty() { return issue }
+    let flavors = [
+        Flavor { name: "beta", app_id: "org.smarttube.beta", minimum: "17", universal_x86: false },
+        Flavor { name: "stable", app_id: "org.smarttube.stable", minimum: "17", universal_x86: false },
+        fdroid(),
+    ]
+    let folders = Vec.new<str>()
+    for flavor in flavors { folders.push("st${flavor.name}") }
+    let layout = check_layout(root, folders)
+    if !layout.is_empty() { return layout }
+    let kinds = Vec.new<str>()
+    kinds.push("debug")
+    kinds.push("release")
+    for flavor in flavors {
+        let parent = "$root/st${flavor.name}"
+        let nested = check_layout(parent, kinds)
+        if !nested.is_empty() { return nested }
+        for kind in kinds {
+            let directory = "$parent/$kind"
+            let problem = check_folder(directory, aapt, flavor, kind == "debug")
+            if !problem.is_empty() { return "$directory: $problem" }
+        }
     }
     ""
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let args = std.os.args()
-    if args.len() != 3 {
+    let all = !args.is_empty() && args[0] == "--matrix"
+    if args.len() != (if all { 4 } else { 3 }) {
         std.sys.Stdio.eprintln("usage: reference TEST_XML APK_DIRECTORY AAPT")
+        std.sys.Stdio.eprintln("       reference --matrix TEST_XML APK_ROOT AAPT")
         return 2
     }
-    let issue = verify(args[0], args[1], args[2])
+    let issue = if all { matrix(args[1], args[2], args[3]) } else { verify(args[0], args[1], args[2]) }
     if !issue.is_empty() {
         std.sys.Stdio.eprintln(issue)
         return 1
     }
-    std.sys.Stdio.eprintln("Verified $SUITE.$SEEK and four F-Droid debug APKs")
+    if all {
+        std.sys.Stdio.eprintln("Verified $SUITE.$SEEK and 24 APK declarations across six folders")
+    } else {
+        std.sys.Stdio.eprintln("Verified $SUITE.$SEEK and four F-Droid debug APKs")
+    }
     0
 }

@@ -10,3 +10,5 @@ ts	phase	decision	why	evidence	result
 2026-12-31T02:00:16Z	M1	Compare playback position at engine release	The instrumented original keeps advancing after the activity loses focus	STATUS.md, differences.tsv	The second probe restored the release position with the process alive
 2026-12-31T02:01:57Z	M0	Validate the original build on pull requests	Skipped tests and incorrect APK filenames can hide missing coverage	https://github.com/julian-perge/SmartTube/pull/3	The reference job passed on GitHub
 2026-12-31T02:18:47Z	M2	Pass player callbacks to the number-key handler	Blood 0.0.28 requires pure trait methods but Android duration reads need a service	common/blood/lib.blood, STATUS.md	The same decision matched 24 Java cases and ran in the ARM64 TV probe
+2026-12-31T02:24:27Z	M0	Keep the flavor and build type in each artifact path	The debug and release filenames collide	plan.md, tools/reference/main.blood	The verifier rejected a release APK in the debug folder
+2026-12-31T02:24:27Z	M1	Test API 17 with a 32-bit native host	The standard Android host requires a 64-bit frame token	STATUS.md	ARMv7 and x86 reproduced the same input and frames without playing media
