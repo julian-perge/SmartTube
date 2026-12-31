@@ -1,0 +1,72 @@
+namespace number_seek
+
+priv const SHORT: [f32; 16] = [
+    0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0,
+    2.25, 2.5, 2.75, 3.0, 3.25, 3.5, 3.75, 4.0,
+]
+
+priv const LONG: [f32; 30] = [
+    0.25, 0.5, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0,
+    1.05, 1.1, 1.15, 1.2, 1.25, 1.3, 1.35, 1.4,
+    1.45, 1.5, 1.6, 1.75, 1.8, 2.0, 2.25, 2.5,
+    2.75, 3.0, 3.25, 3.5, 3.75, 4.0,
+]
+
+priv const EXTRA_LONG: [f32; 80] = [
+    0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4,
+    0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8,
+    0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15, 1.2,
+    1.25, 1.3, 1.35, 1.4, 1.45, 1.5, 1.55, 1.6,
+    1.65, 1.7, 1.75, 1.8, 1.85, 1.9, 1.95, 2.0,
+    2.05, 2.1, 2.15, 2.2, 2.25, 2.3, 2.35, 2.4,
+    2.45, 2.5, 2.55, 2.6, 2.65, 2.7, 2.75, 2.8,
+    2.85, 2.9, 2.95, 3.0, 3.05, 3.1, 3.15, 3.2,
+    3.25, 3.3, 3.35, 3.4, 3.45, 3.5, 3.55, 3.6,
+    3.65, 3.7, 3.75, 3.8, 3.85, 3.9, 3.95, 4.0,
+]
+
+priv fn adjacent(steps: [f32], current: f32, up: bool) -> f32 {
+    let bits = std.f32.to_bits(current)
+    let index = steps.binary_search_by({ item => std.f32.to_bits(item).cmp(bits) }) ??
+        steps.partition_point({ item => item < 1.0 })
+    if up && index + 1 < steps.len() { return steps[index + 1] }
+    if !up && index > 0 { return steps[index - 1] }
+    steps[index]
+}
+
+@derive(Copy)
+pub struct SpeedLists {
+    pub long: bool
+    pub extra_long: bool
+}
+
+pub fn step_speed(current: f32, up: bool, lists: SpeedLists) -> f32 {
+    if lists.long { return adjacent(LONG, current, up) }
+    if lists.extra_long { return adjacent(EXTRA_LONG, current, up) }
+    adjacent(SHORT, current, up)
+}
+
+test "speed steps follow the selected list and long wins a conflict" {
+    let short = SpeedLists { long: false, extra_long: false }
+    let long = SpeedLists { long: true, extra_long: false }
+    let extra = SpeedLists { long: false, extra_long: true }
+    assert step_speed(1.5, true, short) == 1.75
+    assert step_speed(1.5, true, long) == 1.6
+    assert step_speed(1.5, true, extra) == 1.55
+    assert step_speed(1.5, true, SpeedLists { long: true, extra_long: true }) == 1.6
+    assert step_speed(1.6, false, long) == 1.5
+}
+
+test "speed steps stop at either end" {
+    let extra = SpeedLists { long: false, extra_long: true }
+    assert step_speed(0.05, false, extra) == 0.05
+    assert step_speed(4.0, true, extra) == 4.0
+}
+
+test "an unlisted speed steps from normal speed" {
+    let short = SpeedLists { long: false, extra_long: false }
+    let above_two = std.f32.from_bits(std.f32.to_bits(2.0) + 1)
+    assert step_speed(above_two, false, short) == 0.75
+    assert step_speed(1.125, true, short) == 1.25
+    assert step_speed(std.f32.NAN, false, short) == 0.75
+}

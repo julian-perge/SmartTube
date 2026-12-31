@@ -78,6 +78,8 @@ Run [digit translation](../common/blood/lib.blood) before the playback controls.
 
 Only `Forward` continues dispatch. Keep the original event and replace its key code. For events that reach [VideoPlayerGlue](../smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/ui/playback/other/VideoPlayerGlue.java#L354), start with the previous action set to Up. Call `single_down` and remember the new action even when the filter rejects it. Only a Down following an Up reaches the controller.
 
+For `SpeedUp` or `SpeedDown`, pass the current playback speed and both list settings to [step_speed](../common/blood/speed.blood). [PlayerKeyTranslator](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/misc/PlayerKeyTranslator.java#L165) prefers the long list if both options are on. It uses the short list if both are off. An exact match moves one step and stops at the ends. An unlisted value takes one step from 1.0, even when the current value is only one float away from a listed speed.
+
 [PlayerUIController.handleNumKeys](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/PlayerUIController.java#L767) reads duration twice. The first read must be positive. The second supplies the seek value. Key 3 on a 16,777,219 ms duration requests 5,033,166 ms after single-precision rounding. The controller sets the position, notifies the state controller and shows the time. The [Blood handler](../common/blood/lib.blood) returns whether it consumed the key separately from the signed position. Use `handle_with` for callbacks that need platform services.
 
 ## Comparisons
