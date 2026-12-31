@@ -154,6 +154,16 @@ For a decoder that can be busy, initialize [Feed](../exoplayer-amzn-2.10.6/blood
 
 The final submission frees that fragment for the next load. Keep a separate record of outstanding decoder outputs, including the decode-only flag. `End` means the input is exhausted. The decoder can still have pictures to return. Replace the feed on a seek and discard acknowledgments from the old request.
 
+### Matching decoder output
+
+For an AVC stream that returns pictures in input order, [DecoderQueue](../exoplayer-amzn-2.10.6/blood/decoder.blood) wraps the feed. It keeps each accepted picture's timestamp and decode-only flag until the decoder returns that picture. Use `Cursor.cutoff_us()` if the caller needs the effective cutoff after a seek.
+
+Call `load` even with eight pictures outstanding. The queue blocks the ninth picture, but a decoder that still holds the last eight can need the end signal to release them. When `load` returns `End`, send that signal. If the decoder is busy, retry it. Call `end_submitted()` once the decoder accepts it. Then stop sending input and drain output only. Further calls to `load` still return `End`.
+
+Use `next_pts_us()` for the next expected picture time. Pass each returned buffer's timestamp, size and end flag to `receive`. Only `Display` permits rendering. Release `DecodeOnly` and `Empty` buffers without drawing. Empty buffers consume no picture. The final picture can carry the end flag, or a separate empty buffer can end the stream. Check `ended()` for completion.
+
+On `Invalid`, release the buffer without drawing and stop the attempt. Stop on a failed release too. Start a new queue and isolate all old decoder callbacks on every seek, including empty end buffers. Empty buffers carry no picture timestamp to check. Even a stale picture can share a timestamp with the new seek. Reordered output, codecs requiring more than eight pending inputs, and presentation timing remain open.
+
 ## Comparisons
 
 Record the base revision, APK digest, device API and ABI, inputs, expected count, observed count and command results. Compare the same scenario on both builds. A missing observation cannot pass. Plant one wrong result per check and require it to name the failure. Track [differences](differences.tsv) and fail on new discrepancies or stale exceptions. Never weaken a check.
