@@ -4,6 +4,8 @@ This standalone NativeActivity plays one silent 100-second test pattern with And
 
 The [Blood Android target](https://github.com/anomalyco/blood/blob/v0.0.28/docs/targets.md) requires ARM64 and API 28 or later. This diagnostic has a separate package ID and no network permissions. It leaves every SmartTube variant unchanged.
 
+For ARMv7 and x86 on Android 4.2, use the [API 17 player](portable/). It plays the same clip and checks which frame the decoder releases after a seek.
+
 ## Build a disposable APK
 
 Use Blood 0.0.28, JDK 21, Android SDK platform 34, build tools 34.0.0, NDK 29.0.14206865, Git, tar, zip, unzip, shasum and FFmpeg with libx264. Set JAVA_HOME, ANDROID_HOME and ANDROID_NDK_HOME. Run in a POSIX shell from the repository root. Keep the shell open for the device checks.

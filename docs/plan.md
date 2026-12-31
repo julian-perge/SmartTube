@@ -63,6 +63,7 @@ Use the existing number-key seek case first. With number-key seeking enabled on 
 2. Run the [Blood TV driver](../tools/tv/) with the [verification skill](../.agents/skills/verify-smarttube/SKILL.md). Require the installed digest and TV profile before sending keys. Compare launch, foreground, focus, frame and memory records. Replay the same focus dump twice to prove that stale focus fails. Keep raw captures outside Git. The driver can be removed without touching the app.
 3. Build the [standalone ARM64 player](../tools/player/) and compare the installed players on the same silent H.264 clip. Keep an instrumented original separate from the unmodified package. Capture the measured duration, key consumption, requested seek, playback position and subsequent frames. Removing the diagnostic and its CI step leaves SmartTube's links and player untouched.
 4. Run `blood test` in [common/blood](../common/blood/) to check the first playback decision. The package has no production callers. Removing it and its workflow step leaves the original handler intact.
+5. Build the [API 17 player](../tools/player/portable/) with the same handler and clip. Compare key consumption, the requested position, the first decoder output released for display and the visible counter on ARMv7 and x86. Check Home during playback, while paused and during a seek. Removing the portable directory and its CI step leaves the ARM64 player and every SmartTube build intact.
 
 ## Number keys
 

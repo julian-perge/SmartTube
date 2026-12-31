@@ -1,0 +1,9 @@
+Package {
+    name: "pts17"
+    version: "0.1.0"
+    deps: [Dep { name: "number_seek" }]
+    ffi: Ffi {
+        symbols: ["replay", "key", "lifecycle", "poll_delay", "sample", "report", "player"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

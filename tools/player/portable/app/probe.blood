@@ -1,0 +1,77 @@
+namespace pts17
+
+@derive(Copy)
+priv struct Probe {
+    present: bool
+    first: i64
+    second: i64
+    order: i32
+    position: i64
+}
+
+impl number_seek.Player for Probe {
+    fn available(p: Self) -> bool { p.present }
+    fn duration_ms(mut p: Self) -> i64 {
+        p.order = p.order * 10 + 1
+        if p.order == 1 { p.first } else { p.second }
+    }
+    fn set_position_ms(mut p: Self, ms: i64) {
+        p.order = p.order * 10 + 2
+        p.position = ms
+    }
+    fn seek_position_changed(mut p: Self, ms: i64) {
+        if p.position == ms { p.order = p.order * 10 + 3 }
+    }
+    fn show_time(mut p: Self, ms: i64) {
+        if p.position == ms { p.order = p.order * 10 + 4 }
+    }
+}
+
+priv fn compare(enabled: i32, present: i32, code: i32, first: i64, second: i64, order: i32, target: i64) -> i32 {
+    let p = Probe { present: present == 1, first, second, order: 0, position: 0 }
+    let handled = number_seek.handle_down(mut p, enabled == 1, code)
+    if p.order == order && p.position == target && handled == (order == 11234) { 1 } else { 0 }
+}
+
+priv fn run_cases(report: str -> ()) -> i32 {
+    let cases: Vec<(i32, i32, i32, i64, i64, i32, i64)> = [
+        (0, 1, 10, 100000, 100000, 0, 0),
+        (1, 0, 10, 100000, 100000, 0, 0),
+        (1, 1, 6, 100000, 100000, 0, 0),
+        (1, 1, 17, 100000, 100000, 0, 0),
+        (1, 1, 10, 0, 100000, 1, 0),
+        (1, 1, 10, -1, 100000, 1, 0),
+        (1, 1, 10, 16777219, 16777219, 11234, 5033166),
+        (1, 1, 10, 100003, 100003, 11234, 30000),
+        (1, 1, 10, 1, 200000, 11234, 60000),
+        (1, 1, 10, 1, 0, 11234, 0),
+        (1, 1, 10, 1, -5, 11234, -1),
+        (1, 1, 14, 90, 90, 11234, 63),
+        (1, 1, 16, 1, std.i64.MIN, 11234, -8301034613266972672),
+        (1, 1, 16, 9223372036854775807, 9223372036854775807, 11234, 8301034613266972672),
+        (1, 1, 7, 100000, 100000, 11234, 0),
+        (1, 1, 8, 100000, 100000, 11234, 10000),
+        (1, 1, 9, 100000, 100000, 11234, 20000),
+        (1, 1, 10, 100000, 100000, 11234, 30000),
+        (1, 1, 11, 100000, 100000, 11234, 40000),
+        (1, 1, 12, 100000, 100000, 11234, 50000),
+        (1, 1, 13, 100000, 100000, 11234, 60000),
+        (1, 1, 14, 100000, 100000, 11234, 70000),
+        (1, 1, 15, 100000, 100000, 11234, 80000),
+        (1, 1, 16, 100000, 100000, 11234, 90000),
+    ]
+    let passed: i32 = 0
+    for i in 0..cases.len() {
+        let (enabled, present, code, first, second, order, target) = cases[i]
+        let result = compare(enabled, present, code, first, second, order, target)
+        report("case=${i + 1} enabled=$enabled present=$present key=$code first=$first second=$second order=$order target=$target pass=$result")
+        passed += result
+    }
+    let bad = compare(1, 1, 10, 100000, 100000, 11234, 30001)
+    report("replay passed=$passed count=${cases.len()} planted30001=$bad")
+    if bad == 0 && passed == 24 && cases.len() == 24 { 1 } else { 0 }
+}
+
+test "all 24 requests match and a one millisecond mismatch fails" {
+    assert run_cases({ _ => () }) == 1
+}

@@ -84,6 +84,46 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/aapt2" link -I "$ANDROID_HOME/platforms/android-34/android.jar" \
             --manifest AndroidManifest.xml -o manifest.apk
 
+      - name: Build the API 17 player for ARMv7 and x86
+        shell: bash
+        env:
+          BLOOD_NO_VERDICT_CACHE: '1'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;23.2.8568313"
+          stage=$(mktemp -d "$RUNNER_TEMP/api17.XXXXXXXX")
+          mkdir "$stage/common"
+          cp -R common/blood "$stage/common/"
+          cp -R tools/player/portable/app tools/player/portable/*.c tools/player/portable/AndroidManifest.xml tools/player/workspace.blood "$stage/"
+          cd "$stage"
+          blood check
+          blood lint
+          blood test --engine vm
+          ndk="$ANDROID_HOME/ndk/29.0.14206865"
+          tools="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          legacy="$ANDROID_HOME/ndk/23.2.8568313/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          (cd app && PATH="$tools:$PATH" BLOOD_CC="$tools/clang" BLOOD_WASM_LD="$tools/wasm-ld" BLOOD_CPU=-mno-simd128 \
+            blood build --release --emit cdylib --target wasm32-unknown-unknown -o ../media.wasm)
+          curl -fsSL --retry 3 https://codeload.github.com/WebAssembly/wabt/tar.gz/refs/tags/1.0.37 -o wabt.tar.gz
+          echo '36aa73bacb91a33bdcebab0473ca1779ce608205a8ba20774ac67b5e753a575e  wabt.tar.gz' | sha256sum --check
+          tar -xzf wabt.tar.gz
+          cmake -G Ninja -S wabt-1.0.37 -B build -DBUILD_TESTS=OFF
+          cmake --build build -j2 --target wasm2c
+          build/wasm2c -n media media.wasm -o module.c
+          w=wabt-1.0.37/wasm2c
+          set -- -O2 -fPIC -shared -Wl,-z,defs,-soname,libseek.so -ffp-contract=off -DWASM_RT_USE_MMAP=0 \
+            -I"$w" -I"$ndk/sources/android/native_app_glue" activity.c module.c glue.c \
+            "$w/wasm-rt-impl.c" "$w/wasm-rt-mem-impl.c" -landroid -llog -lm
+          "$legacy/clang" --target=armv7a-linux-androideabi17 -mfpu=vfpv3-d16 '-DABI="armeabi-v7a"' "$@" -o arm.so
+          "$legacy/clang" --target=i686-linux-android17 '-DABI="x86"' "$@" -o x86.so
+          for lib in arm.so x86.so; do
+            "$tools/llvm-readelf" -h "$lib" | grep -E 'Class: +ELF32$'
+            "$tools/llvm-readelf" --dyn-syms --wide "$lib" | grep -E ' FUNC +GLOBAL +DEFAULT +[0-9]+ +ANativeActivity_onCreate$'
+          done
+          "$tools/llvm-readelf" -h arm.so | grep -E 'Machine: +ARM$'
+          "$tools/llvm-readelf" -h x86.so | grep -E 'Machine: +Intel 80386$'
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" link -I "$ANDROID_HOME/platforms/android-34/android.jar" \
+            --manifest AndroidManifest.xml -o manifest.apk
+
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654
         with:
           distribution: temurin
