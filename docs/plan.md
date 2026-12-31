@@ -8,6 +8,26 @@ The final APKs contain no Java or Kotlin bytecode, including third-party code. E
 
 Use Blood 0.0.28 for the app, tools and checks. Look up each capability in the installed standard library, packages and available Blood projects. Try it on the real input. Record the result and any gap before writing a replacement or adding a native dependency.
 
+## What the original packages
+
+The [app build](../smarttubetv/build.gradle) defines three flavors. Each has a debug and a release build. Each build produces manifests for ARMv7, ARM64, x86 and universal. All target API 34. Only the F-Droid debug APK contents have been verified so far.
+
+| Flavor | Package | Minimum API | Runtime projects besides the app | External coordinates | Android components |
+| --- | --- | ---: | ---: | ---: | ---: |
+| stbeta | org.smarttube.beta | 17 | 25 | 134 | 50 |
+| ststable | org.smarttube.stable | 17 | 25 | 134 | 50 |
+| stfdroid | app.smarttube.fdroid | 21 | 24 | 120 | 45 |
+
+The inventory describes the pinned revision above. Use the `area` column to look up [candidate replacements and their tests](inventory/replacements.tsv). Each candidate still needs a comparison against SmartTube.
+
+- [Modules](inventory/modules.tsv) covers 35 included projects and eight other directories with Gradle builds. The scopes `test`, `unused` and `outside` distinguish test support, included projects absent from the runtime graphs and projects outside the build.
+- [Dependencies](inventory/dependencies.tsv) lists the 135 distinct external coordinates selected across all six runtime graphs. The class count measures names shared by the archive and F-Droid debug DEX files. An empty match cannot establish that a dependency is safe to remove.
+- [Components](inventory/components.tsv) lists the union of the merged manifests. The application class is separate. Test the search provider, receivers and services with the process stopped. A launcher test starts the application first and can hide a missing entry point.
+
+For example, the F-Droid build gets J2V8 from Maven. Beta and stable use the SharedModules project. Both map to `javascript`. Compare the results of the bundled scripts on each target before switching either binding.
+
+To refresh, initialize recursive submodules in a clean checkout. Use JDK 17 and run `./gradlew :smarttubetv:dependencies`. Compare each variant's resolved `RuntimeClasspath` entries with the matching scopes. Run the manifest and native library tasks for each variant, for example `./gradlew :smarttubetv:processStfdroidDebugManifest :smarttubetv:mergeStfdroidDebugNativeLibs`. Inspect the generated manifests, then compare the actual APK entries, manifest and DEX class names with the Android SDK tools. Check beta and stable universal contents separately. Their default ABI filter differs from F-Droid's.
+
 ## Order of work
 
 Each row describes a milestone. Split it into changes that one independent verification session can cover. Record the files, dependencies and rollback for each change before implementation. Review the order again after the prototypes.
@@ -23,6 +43,13 @@ Each row describes a milestone. Split it into changes that one independent verif
 | M6. Cutover | M0 through M5 | All flavors, packaging, public build instructions and CI | A fresh checkout reproduces all builds and comparisons. Every packaged dependency passes the bytecode audit. |
 
 Use the existing number-key seek case first. With number-key seeking enabled on a 100-second clip, the player consumes key 3 and requests 30,000 ms. Verify the request and the resulting playback on a TV. Include disabled seeking and unknown duration.
+
+## First implementation changes
+
+1. Add a pull request job beside [the existing build](../.github/workflows/CI.yml). Repeat the original seek test on JDK 11 and assemble the four F-Droid debug outputs on JDK 17. Require a nonempty test run. Removing the new job leaves the existing build intact.
+2. Put the Blood TV driver in `tools/` with a verification skill under `.agents/skills/`. Require the installed digest and TV profile before sending keys. Compare launch, foreground, focus, frame and memory records. Duplicate one frame to prove that stale focus fails. Keep raw captures outside Git. The driver can be removed without touching the app.
+3. Compare the installed players on the same silent H.264 clip. Keep an instrumented original separate from the unmodified package. Capture the measured duration, key consumption, requested seek, playback position and subsequent frames. Remove the test fixture without changing how ordinary links resolve.
+4. After these comparisons and independent review, isolate the first Blood decision in `common/`. Compare it with `PlayerUIController.handleNumKeys` before connecting it to input. Preserve the original float rounding. For a duration of 16,777,219 ms, key 3 requests 5,033,166 ms. Keep the original handler available until every target passes.
 
 ## Comparisons
 
