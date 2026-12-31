@@ -3,6 +3,8 @@ namespace tvprobe
 pub fn main() {}
 
 extern service Probe {
+    fn speed_mapping(handle: u64) -> i32 = "probe_speed_mapping"
+    fn rate(handle: u64, target: f32) -> f32 = "probe_rate"
     fn available(handle: u64) -> bool = "probe_available"
     fn toast(handle: u64, text: [u8]) -> bool = "probe_toast"
     fn log(line: [u8]) = "probe_log"
@@ -17,6 +19,8 @@ extern service Probe {
 
 @derive(Copy)
 priv struct Player {
+    priv configured: bool = false
+    priv mapping: number_seek.DigitMapping = number_seek.DigitMapping { speed: false, checked: false }
     priv focus: u8
     priv paused: bool
     priv sample_ns: u64
@@ -88,6 +92,93 @@ priv fn end_trial(handle: u64, mut p: Player, reason: str) -> u32 needs { Probe 
     0
 }
 
+priv fn mapped_digit(mut p: Player, scalar: i32, mods: u32, action: number_seek.KeyAction, available: bool) -> number_seek.Translation {
+    let code = scalar - 48 + 7
+    if mods != 0 && mods != ui.engine.MOD_REPEAT { return .Forward(code) }
+    number_seek.translate_digit(mut p.mapping, code, action, available && !p.paused)
+}
+
+priv fn forward_down(mut p: Player, action: number_seek.KeyAction, mods: u32) -> bool {
+    if p.mapping.speed && action is .Down && mods != 0 && mods != ui.engine.MOD_REPEAT { return false }
+    let forward = number_seek.single_down(p.previous, action)
+    p.previous = action
+    forward && mods == 0
+}
+
+test "releasing Shift before a mapped digit keeps the next seek available" {
+    let p = Player { focus: 0, paused: false, sample_ns: 0, previous: .Up, restore_live_edge: true }
+    number_seek.apply_digits(mut p.mapping, true)
+    assert mapped_digit(mut p, 51, 0, .Down, true) is .SpeedUp
+    assert mapped_digit(mut p, 51, 0, .Up, true) is .Consume
+    assert !forward_down(mut p, .Down, 2)
+    assert mapped_digit(mut p, 51, 0, .Up, true) is .Consume
+    assert mapped_digit(mut p, 50, 0, .Down, true) == .Forward(9)
+    assert forward_down(mut p, .Down, 0)
+    assert !forward_down(mut p, .Down, 0)
+}
+
+priv fn valid_rate(rate: f32) -> bool {
+    rate >= 0.25 && rate <= 4.0 && std.f32.trunc(rate * 4.0) == rate * 4.0
+}
+
+priv fn rate_label(rate: f32) -> str {
+    let value = std.text.fmt_f32_fixed(rate, 2)
+    let short = std.text.strip_suffix(value, "0") ?? value
+    "${short}x"
+}
+
+priv fn change_speed(handle: u64, up: bool) -> Option<str> needs { Probe } {
+    let duration: i32 = -1
+    let position: i32 = -1
+    let playing = false
+    let read = Probe.read(handle, mut duration, mut position, mut playing)
+    if !valid_sample(read, duration, position) { return .Some("speed sample") }
+    if !playing {
+        Probe.log("speed skipped playing=false")
+        return .None
+    }
+    let current = Probe.rate(handle, 0.0)
+    if !valid_rate(current) { return .Some("speed read") }
+    let target = number_seek.step_speed(current, up, number_seek.SpeedLists { long: false, extra_long: false })
+    Probe.log("up=$up current=$current target=$target")
+    let actual = Probe.rate(handle, target)
+    Probe.log("reported=$actual")
+    if actual != target { return .Some("speed write") }
+    let text = rate_label(actual)
+    let shown = Probe.toast(handle, text)
+    Probe.log("feedback=$text submitted=$shown")
+    if !shown { return .Some("toast") }
+    .None
+}
+
+test "ordinary digits forward and mapped digits consume repeats, ups, pause and release" {
+    let p = Player { focus: 0, paused: false, sample_ns: 0, previous: .Up, restore_live_edge: true }
+    assert mapped_digit(mut p, 51, 0, .Down, true) == .Forward(10)
+    assert mapped_digit(mut p, 49, 0, .Down, true) == .Forward(8)
+    number_seek.apply_digits(mut p.mapping, true)
+    assert mapped_digit(mut p, 50, 0, .Down, true) == .Forward(9)
+    assert mapped_digit(mut p, 51, 1, .Down, true) == .Forward(10)
+    assert mapped_digit(mut p, 51, 0, .Down, true) is .SpeedUp
+    assert mapped_digit(mut p, 51, 16, .Down, true) is .SpeedUp
+    assert mapped_digit(mut p, 51, 0, .Up, true) is .Consume
+    assert mapped_digit(mut p, 49, 0, .Down, true) is .SpeedDown
+    assert mapped_digit(mut p, 49, 0, .Up, true) is .Consume
+    assert mapped_digit(mut p, 51, 0, .Down, false) is .Consume
+    assert mapped_digit(mut p, 49, 16, .Down, false) is .Consume
+    p.paused = true
+    assert mapped_digit(mut p, 51, 0, .Down, true) is .Consume
+    assert mapped_digit(mut p, 49, 16, .Down, true) is .Consume
+}
+
+test "short speed readback and toast" {
+    assert valid_rate(0.25) && valid_rate(4.0)
+    assert !valid_rate(-1.0) && !valid_rate(0.0) && !valid_rate(std.f32.NAN)
+    assert !valid_rate(1.1) && !valid_rate(4.25)
+    assert rate_label(1.0) == "1.0x"
+    assert rate_label(1.25) == "1.25x"
+    assert rate_label(1.5) == "1.5x"
+}
+
 @export("blood_android_event")
 pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now: u64, _reduce: bool, _text: [u8]) -> u32 needs { Probe } {
     let .Some(p) = std.hot.try_box_take<Player>(handle) else { return 0 }
@@ -99,15 +190,36 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now: u64, _reduc
         let _ = std.hot.try_box_put(handle, p)
         return ui.android.REQ_WANTS_FRAME
     }
+    if !p.configured {
+        let mode = Probe.speed_mapping(handle)
+        if mode != 0 && mode != 1 { return end_trial(handle, mut p, "intent") }
+        number_seek.apply_digits(mut p.mapping, mode == 1)
+        p.configured = true
+        if p.mapping.speed { Probe.log("speed_mapping=true") }
+    }
     let is_down = kind == ui.engine.EV_KEY || kind == ui.engine.EV_TEXT
+    let digit_event = kind == ui.engine.EV_TEXT || kind == ui.engine.EV_KEY_UP
+    let scalar = if is_down { b } else { a }
     let forward = false
     if is_down || kind == ui.engine.EV_KEY_UP {
         let action: number_seek.KeyAction = if is_down { .Down } else { .Up }
-        forward = number_seek.single_down(p.previous, action)
-        p.previous = action
+        if p.mapping.speed && digit_event && scalar >= 48 && scalar <= 57 {
+            let available = Probe.available(handle)
+            let decision = mapped_digit(mut p, scalar, mods, action, available)
+            if !(decision is .Forward(_)) {
+                Probe.log("mapped code=${scalar - 48 + 7} down=$is_down mods=$mods view=$available paused=${p.paused}")
+                if decision is .SpeedUp || decision is .SpeedDown {
+                    if change_speed(handle, decision is .SpeedUp) is .Some(reason) {
+                        return end_trial(handle, mut p, reason)
+                    }
+                }
+                let _ = std.hot.try_box_put(handle, p)
+                return ui.android.REQ_HANDLED + ui.android.REQ_WANTS_FRAME
+            }
+        }
+        forward = forward_down(mut p, action, mods)
     }
-    if kind == ui.engine.EV_TEXT || kind == ui.engine.EV_KEY_UP {
-        let scalar = if is_down { b } else { a }
+    if digit_event {
         if scalar < 48 || scalar > 57 {
             let _ = std.hot.try_box_put(handle, p)
             return ui.android.REQ_WANTS_FRAME
@@ -115,7 +227,7 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now: u64, _reduc
         let handled = false
         let adapter = Platform { handle, request: .None, restore_live_edge: p.restore_live_edge }
         Probe.log("input ns=$now kind=$kind mods=$mods focus=${p.focus} forward=$forward")
-        if forward && mods == 0 {
+        if forward {
             let key_code = scalar - 48 + 7
             handled = number_seek.handle_with(mut adapter, p.focus != 1, key_code,
                 { q =>
@@ -165,6 +277,11 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now: u64, _reduc
     let ready = valid_sample(read, duration, position)
     if !ready && (read || Probe.available(handle)) {
         return end_trial(handle, mut p, "sample duration=$duration position=$position")
+    }
+    if p.mapping.speed && ready && playing {
+        let rate = Probe.rate(handle, 0.0)
+        if !valid_rate(rate) { return end_trial(handle, mut p, "speed sample") }
+        Probe.log("sample_rate=$rate position_ms=$position")
     }
     let old = p.focus
     let handled = kind == ui.engine.EV_KEY && press(mut p, a)
