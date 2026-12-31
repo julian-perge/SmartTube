@@ -1,0 +1,33 @@
+# Port SmartTube to Blood
+
+Keep the original player available until its replacement passes on every supported device. Use the original [revision](https://github.com/julian-perge/SmartTube/tree/a4e27f4b4b3883a6a0ecb91528cf3b899584708a) as the reference. Keep its APKs, recordings and personal data outside Git. Use the pinned revisions of SharedModules and MediaServiceCore. The checkout must have no sibling overrides from [settings.gradle](../settings.gradle).
+
+## What has to pass
+
+The final APKs contain no Java or Kotlin bytecode, including third-party code. Each flavor keeps its package, API range and ABI outputs. Inspect the actual contents of the universal package and each split. Verify installation, upgrade with saved settings, remote navigation and playback on each target. An untested combination stays open.
+
+Use Blood 0.0.28 for the app, tools and checks. Look up each capability in the installed standard library, packages and available Blood projects. Try it on the real input. Record the result and any gap before writing a replacement or adding a native dependency.
+
+## Order of work
+
+Each row describes a milestone. Split it into changes that one independent verification session can cover. Record the files, dependencies and rollback for each change before implementation. Review the order again after the prototypes.
+
+| Milestone | Depends on | Scope | Evidence before switching over |
+| --- | --- | --- | --- |
+| M0. Original | Pinned source | Gradle variants, dependencies, manifests and TV driver | APK inspection, reproducible inputs, cold starts, navigation, playback, memory and frame captures |
+| M1. Android | M0 reference cases | NativeActivity and portable builds | DEX-free APKs on ARM64, ARMv7 and x86, original API floors, TV input, rendering, lifecycle, search, remote control and hardware playback |
+| M2. Core | M0 behavior records for each feature | Playback decisions, preferences, navigation and playlists in common | Same inputs, outputs, stored settings and restored state |
+| M3. Services | M0 response records and M2 models | MediaServiceCore and SharedModules consumers | Recorded and live signed-out browse, search, stream selection and errors, plus separate evidence for account features |
+| M4. Playback | M1 media proof and M3 streams | ExoPlayer consumers and player controls | Adaptive quality, audio sync, subtitles, live playback, seeking, pause and resume on each target |
+| M5. TV | M1 integration proof and M2 through M4 | Leanback, activities, providers, services and receivers | Remote journeys, text entry, TV search, background behavior, boot and deep links |
+| M6. Cutover | M0 through M5 | All flavors, packaging, public build instructions and CI | A fresh checkout reproduces all builds and comparisons. Every packaged dependency passes the bytecode audit. |
+
+Use the existing number-key seek case first. With number-key seeking enabled on a 100-second clip, the player consumes key 3 and requests 30,000 ms. Verify the request and the resulting playback on a TV. Include disabled seeking and unknown duration.
+
+## Comparisons
+
+Record the base revision, APK digest, device API and ABI, inputs, expected count, observed count and command results. Compare the same scenario on both builds. A missing observation cannot pass. Plant one wrong result per check and require it to name the failure. Track [differences](differences.tsv) and fail on new discrepancies or stale exceptions. Never weaken a check.
+
+Measure on matched devices and builds. Alternate at least five runs per side for performance comparisons. Report failures, the median and range, and any confounders. Keep software-rendered emulator results separate from hardware playback.
+
+Before merging, an independent verifier repeats the checks at the PR head. Require green checks on that revision. Keep the old implementation on any target without proof. Revert the individual change if it breaks the reference case. Preserve user settings throughout rollback.
