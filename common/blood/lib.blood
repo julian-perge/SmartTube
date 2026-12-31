@@ -8,6 +8,17 @@ pub trait Player {
     fn show_time(mut p: Self, ms: i64);
 }
 
+pub fn enabled_from_player_data(record: str) -> bool {
+    let slot: u64 = 43
+    let fields = record.split_views("%OB%")
+    for i in slot..fields.len() {
+        if !fields[i].is_empty() {
+            return std.text.eq_ignore_ascii_case(fields[slot], "true")
+        }
+    }
+    true
+}
+
 pub fn handle_down<P: Player>(mut player: P, enabled: bool, key_code: i32) -> bool {
     handle_with(mut player, enabled, key_code,
         { p => p.available() }, { p => p.duration_ms() },
