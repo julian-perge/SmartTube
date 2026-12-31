@@ -144,6 +144,16 @@ Within one family, use the first renderer present. If it has no title, move to t
 
 Compare the two selectors against the original converter and adapters offline. A previous signed-out search captured two shelves and 111 items. The comparison input omitted title sources, so all 113 titles still need a complete live comparison. Keep the original search path in place.
 
+## WebVTT timeline
+
+Build a [WebvttTimeline](../exoplayer-amzn-2.10.6/blood/webvtt.blood) from decoded text cues in input order. Use signed microseconds and the original unset dimension value, `std.f32.from_bits(1)`, for an absent line or position. Keep the original cues available to resolve positioned outputs by index.
+
+The timeline caps each cue at ten seconds. It keeps duplicate start and end times. `next_event_index` skips every event at the query time and returns -1 after the last event. A cue is active at its start and inactive at its end.
+
+At each query, `cues_at` returns positioned cues in input order, then joins the active unpositioned text with line feeds. The app can still change that text before drawing it. Removing this offline timeline and its tests leaves decoding and display unchanged.
+
+Duration subtraction must fit a signed 64-bit integer. The original calculation can wrap on extreme timestamps. Blood reports overflow for those inputs.
+
 ## DASH format selection
 
 For an ordinary on-demand stream, [select_dash_formats](../exoplayer-amzn-2.10.6/blood/formats.blood) returns the original input indices for one MP4 or WebM video or audio set. Pass the extracted codec string, numeric tag and nonnegative height and bitrate. Set `has_url` for any non-null URL, including an empty string. Formats without a URL or a tag above 50 are skipped.
