@@ -39,7 +39,13 @@ reference --matrix common/build/test-results/testStfdroidDebugUnitTest/TEST-*.Pl
   smarttubetv/build/outputs/apk "$ANDROID_HOME/build-tools/34.0.0/aapt"
 ```
 
-The verifier requires one passing seek test and four APKs in each folder. It checks the package, version, minimum, target and compile SDKs, debug flag and ABI list. To check F-Droid debug alone, omit `--matrix` and point it at `smarttubetv/build/outputs/apk/stfdroid/debug`. Verify signatures, native library contents, bytecode and device behavior separately.
+The verifier requires one passing seek test and four APKs in each folder. It checks the package, version, minimum, target and compile SDKs, debug flag and ABI list. To check F-Droid debug alone, omit `--matrix` and point it at `smarttubetv/build/outputs/apk/stfdroid/debug`.
+
+Both commands read the ZIP central directory to check the original entry names. Each APK must contain the sequence starting at `classes.dex` and ending at `classes4.dex` for beta and stable, `classes20.dex` for F-Droid debug or `classes3.dex` for F-Droid release. Each expected ABI must have one copy of each of the four native libraries. A duplicate cannot take the place of a missing file.
+
+The reader accepts classic single-disk archives without archive comments. It limits the APK to 256 MiB, its directory to 2 MiB and 16,384 entries, and each UTF-8 name to 1,024 bytes. It rejects duplicate names and control characters. Reading a name by length keeps a line break from turning one entry into two.
+
+This check preserves the original comparison packages. Verify signatures, library contents, bytecode and device behavior separately. The final Blood packages must pass a separate audit for the absence of bytecode.
 
 ## Order of work
 

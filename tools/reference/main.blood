@@ -70,15 +70,82 @@ priv fn filename(flavor: Flavor, abi: str) -> str {
     "SmartTube_${flavor.name}_${VERSION}_$abi.apk"
 }
 
+priv fn native_abis(abi: str, flavor: Flavor) -> Vec<str> {
+    if abi != "universal" { return [abi.clone()] }
+    if flavor.universal_x86 { return ["arm64-v8a", "armeabi-v7a", "x86"] }
+    ["arm64-v8a", "armeabi-v7a"]
+}
+
 priv fn matches(badging: str, abi: str, flavor: Flavor, debug: bool) -> bool {
-    let native = if abi != "universal" { "'$abi'" }
-        else if flavor.universal_x86 { "'arm64-v8a' 'armeabi-v7a' 'x86'" }
-        else { "'arm64-v8a' 'armeabi-v7a'" }
+    let native = std.text.join(native_abis(abi, flavor), "' '")
     let lines = badging.lines()
     let identity = "package: name='${flavor.app_id}' versionCode='2497' versionName='$VERSION' "
     !lines.is_empty() && lines[0].starts_with(identity) && lines[0].contains(" compileSdkVersion='34'") &&
         lines.contains("sdkVersion:'${flavor.minimum}'") && lines.contains("targetSdkVersion:'34'") &&
-        lines.contains("native-code: $native") && lines.contains("application-debuggable") == debug
+        lines.contains("native-code: '$native'") && lines.contains("application-debuggable") == debug
+}
+
+priv fn directory_names(data: [u8], count: u64, offset: u64) -> Option<Vec<str>> {
+    let names = Vec.new<str>()
+    let p: u64 = 0
+    for i in 0..count {
+        if data.len() - p < 46 || std.bytes.load_u32_le(data, p) != 0x02014b50 ||
+            std.bytes.load_u16_le(data, p + 34) != 0 { return .None }
+        let len = std.bytes.load_u16_le(data, p + 28).to_u64()
+        let end = p + 46 + len
+        let next = end + std.bytes.load_u16_le(data, p + 30).to_u64() + std.bytes.load_u16_le(data, p + 32).to_u64()
+        let local = std.bytes.load_u32_le(data, p + 42).to_u64()
+        let compressed = std.bytes.load_u32_le(data, p + 20).to_u64()
+        if len == 0 || len > 1024 || next > data.len() || local + 30 + len + compressed > offset ||
+            std.bytes.load_u32_le(data, p + 24) == 0xffffffff { return .None }
+        let .Ok(name) = try std.text.from_utf8_slice(data[p + 46..end]) else { return .None }
+        for c in name.chars() {
+            if c < 32 || (c >= 127 && c <= 159) { return .None }
+        }
+        names.push(name)
+        p = next
+    }
+    if p != data.len() { return .None }
+    names.sort()
+    for i in 1..names.len() {
+        if names[i] == names[i - 1] { return .None }
+    }
+    .Some(names)
+}
+
+priv fn apk_names(path: str) -> Option<Vec<str>> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let st = std.sys.Fs.stat_fd(fd)?
+    if !(st.kind is .File) || st.len < 22 || st.len > 268_435_456 { return .None }
+    let tail = std.sys.Fs.read_exact_at(fd, st.len - 22, 22)?
+    if std.bytes.load_u32_le(tail, 0) != 0x06054b50 || std.bytes.load_u32_le(tail, 4) != 0 ||
+        std.bytes.load_u16_le(tail, 20) != 0 { return .None }
+    let count = std.bytes.load_u16_le(tail, 10).to_u64()
+    let size = std.bytes.load_u32_le(tail, 12).to_u64()
+    let offset = std.bytes.load_u32_le(tail, 16).to_u64()
+    if count == 0 || count > 16_384 || std.bytes.load_u16_le(tail, 8).to_u64() != count ||
+        size < count * 46 || size > 2_097_152 || offset + size != st.len - 22 { return .None }
+    directory_names(std.sys.Fs.read_exact_at(fd, offset, size)?, count, offset)
+}
+
+priv fn inventory_issue(listing: Vec<str>, abi: str, flavor: Flavor, debug: bool) -> str {
+    let dex_count: u64 = if flavor.name != "fdroid" { 4 } else if debug { 20 } else { 3 }
+    let remaining = Set.new<str>()
+    remaining.insert("classes.dex")
+    for index in 2..=dex_count { remaining.insert("classes$index.dex") }
+    for target in native_abis(abi, flavor) {
+        for library in ["libconscrypt_jni.so", "libcronet.105.0.5195.68.so", "libglide-webp.so", "libj2v8.so"] {
+            remaining.insert("lib/$target/$library")
+        }
+    }
+    for entry in listing {
+        let relevant = entry.ends_with(".dex") || entry.ends_with(".so") ||
+            (entry.starts_with("lib/") && !entry.ends_with("/"))
+        if relevant && !remaining.remove(entry) { return "unexpected or duplicate $entry" }
+    }
+    if !remaining.is_empty() { return "missing ${remaining.items_view()[0]}" }
+    ""
 }
 
 priv fn check_seek(report: str) -> str needs { std.sys.Fs } {
@@ -111,6 +178,9 @@ priv fn check_folder(directory: str, aapt: str, flavor: Flavor, debug: bool) -> 
         if !matches(out.stdout, variant, flavor, debug) {
             return "wrong package, version, SDK, ABI or debug flag for $file"
         }
+        let .Some(names) = apk_names("$directory/$file") ?? .None else { return "invalid APK directory in $file" }
+        let issue = inventory_issue(names, variant, flavor, debug)
+        if !issue.is_empty() { return "$issue in $file" }
     }
     ""
 }
@@ -172,7 +242,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.St
         return 1
     }
     if all {
-        std.sys.Stdio.eprintln("Verified $SUITE.$SEEK and 24 APK declarations across six folders")
+        std.sys.Stdio.eprintln("Verified $SUITE.$SEEK and 24 APK declarations and inventories across six folders")
     } else {
         std.sys.Stdio.eprintln("Verified $SUITE.$SEEK and four F-Droid debug APKs")
     }
