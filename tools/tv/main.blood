@@ -23,14 +23,14 @@ priv fn validate_text(data: str, name: str) fails { Invalid } {
     require(!data.contains("\u{fffd}"), "invalid text at $name")?
 }
 
-priv fn observe(t: Trial, name: str, args: Vec<str>) -> str
-    needs { std.sys.Process, std.sys.Fs } fails { Invalid, std.sys.IoError } {
-    let path = "${t.dir}/$name"
-    if t.adb.is_empty() {
-        let saved = std.sys.Fs.read_text(path) catch { _ => fail Invalid { reason: "cannot read $name" } }
-        validate_text(saved, name)?
-        return saved.trim()
-    }
+priv fn saved(t: Trial, name: str) -> str needs { std.sys.Fs } fails { Invalid } {
+    let data = std.sys.Fs.read_text("${t.dir}/$name") catch { _ => fail Invalid { reason: "cannot read $name" } }
+    validate_text(data, name)?
+    data.trim()
+}
+
+priv fn adb_output(t: Trial, name: str, args: Vec<str>) -> str
+    needs { std.sys.Process } fails { Invalid, std.sys.IoError } {
     let cmd = std.sys.command(t.adb)
     cmd.env = .Some(["LC_ALL=C"])
     cmd.timeout_ns = 30000000000
@@ -40,8 +40,15 @@ priv fn observe(t: Trial, name: str, args: Vec<str>) -> str
     let out = std.sys.Process.run_status(cmd)?
     require(!out.timed_out && out.status is .Code { code: 0 }, "adb failed at $name")?
     validate_text(out.stdout, name)?
-    std.sys.write_text(path, out.stdout)?
-    out.stdout.trim()
+    out.stdout
+}
+
+priv fn observe(t: Trial, name: str, args: Vec<str>) -> str
+    needs { std.sys.Process, std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    if t.adb.is_empty() { return saved(t, name)? }
+    let data = adb_output(t, name, args)?
+    std.sys.write_text("${t.dir}/$name", data)?
+    data.trim()
 }
 
 priv fn identify(t: Trial) needs { std.sys.Process, std.sys.Fs } fails { Invalid, std.sys.IoError } {

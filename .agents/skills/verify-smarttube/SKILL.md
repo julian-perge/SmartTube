@@ -102,7 +102,9 @@ Install only on the verified guest. Capture once, then proceed to Cleanup.
 
 The driver verifies the target, launcher and installed hash before cold launch. It reads only MediaProbe logs from the new PID. It requires a playing position from 1000 through 9999 ms before KEYCODE_3. Check ready, sought and progress for two reads of 100000, one successful 30000 ms seek, notification, feedback submission, handled request and key down/up results 1/0. The first position after input must be 30000 through 30999 ms. Require at least 1000 ms more progress between the two post-seek samples.
 
-Keep before.b64, after.b64 and later.b64 private. Each holds one base64 PNG. The driver reads the testsrc2 counter at 10 frames per second. The first frame must be 10 through 99. The next must be at least 300 and the last must advance by at least ten frames. Allow up to one second between the visible counter and the following position sample. Each pair must also differ in the counter and moving pattern above the toast. Verify the toast visually.
+Keep before.b64, after.b64 and later.b64 private. Each holds one base64 PNG. One Android shell command captures the frame and reads the player log before sending the image to the host. A failed screenshot or log command fails the capture.
+
+The driver reads the testsrc2 counter at 10 frames per second. The first frame must be 10 through 99. The next must be at least 300 and the last must advance by at least ten frames. Allow up to one second between the visible counter and the following position sample. Save any failed pair and its log. Each pair must also differ in the counter and moving pattern above the toast. Verify the toast visually.
 
 The moving stripe can cover a sample. Each color bar must match at least five of eight points. The counter reader uses the first eight rows of each digit in the 320x180 source, scaled four times on this TV profile. It averages the four center pixels of each source cell and requires an exact digit. The raw key times must fall between launch and dispatch.
 

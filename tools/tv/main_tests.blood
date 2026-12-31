@@ -93,6 +93,8 @@ priv layer Preflight(move profile: str, move digest: str, move launcher: str): s
             else if words.contains("getprop") { profile.clone() }
             else if words.contains("resolve-activity") { launcher.clone() }
             else if words.contains("sha256sum") { "$digest  -" }
+            else if words.contains("set -o pipefail") && words.contains("screencap -p") &&
+                words.contains("logcat -b main -d -v brief --pid=1234") { profile.clone() }
             else { "unexpected action" }
         std.sys.Output { status: .Code(0), stdout: result, stderr: "" }
     }
@@ -232,6 +234,33 @@ test "a moving stripe and one bright pixel preserve the exact frame number" {
     assert (try video_frame(shot, 31117)).is_err()
     for row in 1..8 { shot.pixels[((40 + 56 * row) * 1280 + 740) * 4] = 254 }
     assert color_bars(shot) == 0
+}
+
+test "frame 51 still fails with the delayed 6136 ms sample" {
+    let png = std.enc.base64_decode_vec(screen(0, 51)?, .Standard)?
+    let shot = image.png_decode(png, image.Caps { max_pixels: 921600 }, .Libpng)?
+    assert video_frame(shot, 6100)? == 51
+    assert (try video_frame(shot, 6101)).is_err()
+    assert (try video_frame(shot, 6136)).is_err()
+}
+
+test "one device command pairs the screenshot and player log before transfer" {
+    let live = arguments(["capture-player", "trial", "emulator-5554", "Example", SHA, "/sdk/adb"])?
+    let offline = arguments(["replay-player", "trial", "emulator-5554", "Example", SHA])?
+    provide { std.sys.MemFs, Preflight("records\nEND\nYWJj\n", "", "") } {
+        std.sys.Fs.create_dir("trial")?
+        let pair = sample(live, "before.b64", "ready", 4, 1234)?
+        assert pair.0 == "YWJj" && pair.1 == "records\nEND"
+        let replayed = sample(offline, "before.b64", "ready", 4, 1234)?
+        assert replayed.0 == pair.0 && replayed.1 == pair.1
+    }
+    for invalid in ["", "records\nYWJj", "records\nEND\n", "records\nEND\nYWJj\nextra"] {
+        provide { std.sys.MemFs, Preflight(invalid.clone(), "", "") } {
+            std.sys.Fs.create_dir("trial")?
+            let pair: Option<(str, str)> = try sample(live, "before.b64", "ready", 4, 1234)
+            assert pair.is_none()
+        }
+    }
 }
 
 test "offline player replay needs distinct frames and continued playback" {

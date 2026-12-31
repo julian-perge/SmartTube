@@ -81,9 +81,26 @@ priv fn positions(log: str, pid: u64, keyed: bool) -> Positions fails { Invalid 
     pos
 }
 
-priv fn frame(t: Trial, name: str, delay: u64) -> image.Image
+priv fn sample(t: Trial, screen: str, name: str, delay: u64, pid: u64) -> (str, str)
     needs { std.sys.Process, std.sys.Fs } fails { Invalid, std.sys.IoError } {
-    let data = observe(t, name, ["shell", "sleep $delay; screencap -p | base64 -w 0"])?
+    if t.adb.is_empty() { return (saved(t, screen)?, saved(t, name)?) }
+    let command = std.text.join([
+        "set -o pipefail",
+        "sleep $delay",
+        r#"frame=$(screencap -p | base64 -w 0)"#,
+        "logcat -b main -d -v brief --pid=$pid MediaProbe:I '*:S'",
+        "echo END",
+        r#"echo "$frame""#,
+    ], " && ")
+    let output = adb_output(t, name, ["shell", command])?
+    let .Ok(pair) = try std.text.rsplit_once(output.trim(), "\n") else { fail Invalid { reason: "missing $screen" } }
+    require(pair.before.ends_with("\nEND") && !pair.after.is_empty(), "incomplete $name or $screen")?
+    std.sys.write_text("${t.dir}/$screen", pair.after)?
+    std.sys.write_text("${t.dir}/$name", pair.before)?
+    (pair.after, pair.before)
+}
+
+priv fn frame(data: str, name: str) -> image.Image fails { Invalid } {
     let png = std.enc.base64_decode_vec(data, .Standard) catch { _ => fail Invalid { reason: "invalid base64 $name" } }
     let shot = image.png_decode(png, image.Caps { max_pixels: 921600 }, .Libpng) catch { _ => fail Invalid { reason: "invalid PNG $name" } }
     require(shot.w == 1280 && shot.h == 720, "wrong frame size")?
@@ -159,9 +176,7 @@ priv fn player_window(data: str, pid: u64) fails { Invalid } {
         lines[1].ends_with(" u0 $PLAYER}"), "player lost foreground or changed process")?
 }
 
-priv fn trace(t: Trial, name: str, pid: u64, prefix: str) -> str
-    needs { std.sys.Process, std.sys.Fs } fails { Invalid, std.sys.IoError } {
-    let data = observe(t, name, ["shell", "logcat -b main -d -v brief --pid=$pid MediaProbe:I '*:S' && echo END"])?
+priv fn trace(data: str, name: str, prefix: str) -> str fails { Invalid } {
     let log = std.text.strip_suffix(data, "\nEND") ?? ""
     require(!log.is_empty() && (prefix.is_empty() || log.starts_with("$prefix\n")), "incomplete or stale $name")?
     log
@@ -177,20 +192,23 @@ priv fn playback(t: Trial) -> str needs { std.sys.Process, std.sys.Fs } fails { 
     let pid = count(observe(t, "pid", ["shell", "pidof $PROBE"])?, "pid")?
     require(pid > 0 && "$pid" != old, "expected new player pid")?
     let window = "pidof $PROBE && dumpsys window | grep mCurrentFocus"
-    let before = frame(t, "before.b64", 4)?
-    let ready = trace(t, "ready", pid, "")?
+    let initial = sample(t, "before.b64", "ready", 4, pid)?
+    let before = frame(initial.0, "before.b64")?
+    let ready = trace(initial.1, "ready", "")?
     let start = positions(ready, pid, false)?
     let first = video_frame(before, start.last)?
     require(first >= 10 && first < 100, "wrong pre-seek frame")?
     player_window(observe(t, "window", ["shell", window.clone()])?, pid)?
     require(observe(t, "input", ["shell", "input keyevent KEYCODE_3 && echo KEYCODE_3"])? == "KEYCODE_3", "missing 3")?
-    let after = frame(t, "after.b64", 1)?
-    let sought = trace(t, "sought", pid, ready)?
+    let keyed = sample(t, "after.b64", "sought", 1, pid)?
+    let after = frame(keyed.0, "after.b64")?
+    let sought = trace(keyed.1, "sought", ready)?
     let seek = positions(sought, pid, true)?
     let resumed = video_frame(after, seek.last)?
     require(resumed >= 300, "frame precedes seek target")?
-    let later = frame(t, "later.b64", 2)?
-    let log = trace(t, "progress", pid, sought)?
+    let final = sample(t, "later.b64", "progress", 2, pid)?
+    let later = frame(final.0, "later.b64")?
+    let log = trace(final.1, "progress", sought)?
     let end = positions(log, pid, true)?
     player_window(observe(t, "final", ["shell", window.clone()])?, pid)?
     require(end.last >= seek.last + 1000, "no playback progress")?
