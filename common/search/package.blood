@@ -1,0 +1,5 @@
+Package {
+    name: "search"
+    version: "0.1.0"
+    caps: []
+}

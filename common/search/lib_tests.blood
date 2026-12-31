@@ -1,0 +1,133 @@
+namespace search
+
+test "shelf falls through missing text but keeps empty titles" {
+    let avatar = """
+    {"avatarLockup":{"avatarLockupRenderer":{"title":{"content":"山"}}}}
+    """
+    let header = """
+    {"title":{"simpleText":"header"},"avatarLockup":{"avatarLockupRenderer":{"title":{"content":"last"}}}}
+    """
+    assert shelf_title(.Null).is_none()
+    assert shelf_title(std.json.Value.parse("""
+    {"headerRenderer":{"shelfHeaderRenderer":$avatar}}
+    """)?) == .Some("山")
+    assert shelf_title(std.json.Value.parse("""
+    {"title":{},"headerRenderer":{"shelfHeaderRenderer":$header}}
+    """)?) == .Some("header")
+    assert shelf_title(std.json.Value.parse("""
+    {"title":{"runs":[]},"headerRenderer":{"shelfHeaderRenderer":$header}}
+    """)?) == .Some("")
+}
+
+test "runs preserve whitespace and prefer text over emoji" {
+    let shelf = std.json.Value.parse("""
+    {"title":{"simpleText":"unused","runs":[
+        {"text":" A "},null,{"emoji":{"emojiId":"🌱"}},
+        {"emoji":{"emojiId":"ignored","isCustomEmoji":true}},
+        {"text":"終","emoji":{"emojiId":"ignored"}}
+    ]}}
+    """)?
+    assert shelf_title(shelf) == .Some(" A 🌱終")
+}
+
+test "the first video renderer owns both title and headline" {
+    let item = std.json.Value.parse("""
+    {"gridVideoRenderer":{"title":null,"headline":{"content":"headline"}},
+     "videoRenderer":{"title":{"simpleText":"other"}},
+     "tvMusicVideoRenderer":{"primaryText":{"content":"music"}}}
+    """)?
+    assert item_title(item) == .Some("headline")
+    let empty = std.json.Value.parse("""
+    {"compactVideoRenderer":{"title":{"runs":null,"simpleText":"","content":"unused"},"headline":{"content":"unused"}}}
+    """)?
+    assert item_title(empty) == .Some("")
+}
+
+test "missing text skips sibling renderers before trying the next family" {
+    let item = std.json.Value.parse("""
+    {"gridVideoRenderer":{},"videoRenderer":{"title":{"content":"other"}},
+     "playlistRenderer":{"title":{"content":"playlist"}},
+     "compactChannelRenderer":{"title":{"content":"channel"}}}
+    """)?
+    assert item_title(item) == .Some("playlist")
+}
+
+test "the first titled overlay precedes track and menu" {
+    let item = std.json.Value.parse("""
+    {"tileRenderer":{"header":{
+        "tileHeaderRenderer":{"thumbnailOverlays":[{},{"tileMetadataRenderer":{"title":{"content":"overlay"}}}]},
+        "trackTileHeaderRenderer":{"title":{"content":"track"}}},
+        "onLongPressCommand":{"showMenuCommand":{"title":{"content":"menu"}}}}}
+    """)?
+    assert item_title(item) == .Some("overlay")
+}
+
+test "missing shorts text falls through to lockup but empty runs win" {
+    let regular = """
+    "lockupViewModel":{"metadata":{"lockupMetadataViewModel":{"title":{"content":"β"}}}}
+    """
+    assert item_title(std.json.Value.parse("""
+    {}
+    """)?).is_none()
+    assert item_title(std.json.Value.parse("""
+    {"shortsLockupViewModel":{},$regular}
+    """)?) == .Some("β")
+    let both = std.json.Value.parse("""
+    {"shortsLockupViewModel":{"overlayMetadata":{"primaryText":{"runs":[]}}},$regular}
+    """)?
+    assert item_title(both) == .Some("")
+}
+
+test "duplicate keys keep the last value even when empty" {
+    let shelf = std.json.Value.parse("""
+    {"title":{"content":"first"},"title":{"simpleText":"second","simpleText":""}}
+    """)?
+    assert shelf_title(shelf) == .Some("")
+    let item = std.json.Value.parse("""
+    {"videoRenderer":{"title":{"content":"first"}},"videoRenderer":null,
+     "compactVideoRenderer":{"title":{"runs":[{"text":"one","text":"two"},{"text":"!"}]}}}
+    """)?
+    assert item_title(item) == .Some("two!")
+}
+
+test "pivot video, reel headline and playlist video follow video order" {
+    assert item_title(std.json.Value.parse("""
+    {"pivotVideoRenderer":{"title":{"content":"pivot"}},"compactVideoRenderer":{"title":{"content":"compact"}}}
+    """)?) == .Some("pivot")
+    assert item_title(std.json.Value.parse("""
+    {"reelItemRenderer":{"headline":{"content":"reel"}},"playlistVideoRenderer":{"title":{"content":"clip"}}}
+    """)?) == .Some("reel")
+    assert item_title(std.json.Value.parse("""
+    {"playlistVideoRenderer":{"title":{"content":"clip"}},"playlistRenderer":{"title":{"content":"list"}}}
+    """)?) == .Some("clip")
+}
+
+test "playlist titles try grid, pivot, compact and plain in order" {
+    let plain = """
+    "playlistRenderer":{"title":{"content":"plain"}}
+    """
+    let compact = """
+    "compactPlaylistRenderer":{"title":{"content":"compact"}},$plain
+    """
+    let pivot = """
+    "pivotPlaylistRenderer":{"title":{"content":"pivot"}},$compact
+    """
+    assert item_title(std.json.Value.parse("""
+    {"gridPlaylistRenderer":{"title":{"content":"grid"}},$pivot}
+    """)?) == .Some("grid")
+    assert item_title(std.json.Value.parse("{$pivot}")?) == .Some("pivot")
+    assert item_title(std.json.Value.parse("{$compact}")?) == .Some("compact")
+    assert item_title(std.json.Value.parse("{$plain}")?) == .Some("plain")
+}
+
+test "pivot channel and radio precede compact and two-row music follows radio" {
+    assert item_title(std.json.Value.parse("""
+    {"pivotChannelRenderer":{"title":{"content":"channel"}},"compactChannelRenderer":{"title":{"content":"compact"}}}
+    """)?) == .Some("channel")
+    assert item_title(std.json.Value.parse("""
+    {"pivotRadioRenderer":{"title":{"content":"radio"}},"compactRadioRenderer":{"title":{"content":"compact"}}}
+    """)?) == .Some("radio")
+    assert item_title(std.json.Value.parse("""
+    {"musicTwoRowItemRenderer":{"title":{"content":"music"}}}
+    """)?) == .Some("music")
+}
