@@ -1,0 +1,110 @@
+namespace tv
+
+priv const APP: str = "app.smarttube.fdroid"
+priv const UI: str = "com.liskovsoft.smartyoutubetv2.tv.ui"
+priv const LIMIT: u64 = 8388608
+priv struct Invalid { priv reason: str }
+
+priv fn require(ok: bool, reason: str) fails { Invalid } {
+    if !ok { fail Invalid { reason: reason.clone() } }
+}
+
+priv struct Trial {
+    priv dir: str,
+    priv serial: str,
+    priv avd: str,
+    priv digest: str,
+    priv adb: str,
+}
+
+priv fn validate_text(data: str, name: str) fails { Invalid } {
+    require(data.len() <= LIMIT, "oversized $name")?
+    require(!data.contains("\u{fffd}"), "invalid text at $name")?
+}
+
+priv fn observe(t: Trial, name: str, args: Vec<str>) -> str
+    needs { std.sys.Process, std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    let path = "${t.dir}/$name"
+    if t.adb.is_empty() {
+        let saved = std.sys.Fs.read_text(path) catch { _ => fail Invalid { reason: "cannot read $name" } }
+        validate_text(saved, name)?
+        return saved.trim()
+    }
+    let cmd = std.sys.command(t.adb)
+    cmd.env = .Some(["LC_ALL=C"])
+    cmd.timeout_ns = 30000000000
+    std.sys.arg(mut cmd, "-s")
+    std.sys.arg(mut cmd, t.serial)
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    let out = std.sys.Process.run_status(cmd)?
+    require(!out.timed_out && out.status is .Code { code: 0 }, "adb failed at $name")?
+    validate_text(out.stdout, name)?
+    std.sys.write_text(path, out.stdout)?
+    out.stdout.trim()
+}
+
+priv fn identify(t: Trial) needs { std.sys.Process, std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    require(observe(t, "serial", ["get-serialno"])? == t.serial, "wrong serial")?
+    let probe = std.text.join([
+        "getprop ro.boot.qemu.avd_name", "getprop ro.build.version.sdk", "getprop ro.product.cpu.abi",
+        "pm list features | grep -x feature:android.software.leanback_only",
+        "getprop sys.boot_completed", "wm size", "wm density",
+    ], "; ")
+    let profile = observe(t, "profile", ["shell", probe])?
+    require(profile == "${t.avd}\n34\narm64-v8a\nfeature:android.software.leanback_only\n1\nPhysical size: 1920x1080\nPhysical density: 320", "wrong TV profile or incomplete boot")?
+    let package = observe(t, "package", ["shell", "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER $APP"])?
+    let resolver = package.lines()
+    require((resolver.len() == 1 || (resolver.len() == 2 && resolver[0].starts_with("priority="))) &&
+        resolver[resolver.len() - 1] == "$APP/$UI.main.SplashActivity", "wrong launcher package")?
+    let digest = observe(t, "digest", ["shell", r#"p=$(pm path app.smarttube.fdroid) && sha256sum < "${p#package:}""#])?
+    require(digest == "${t.digest}  -", "wrong installed digest")?
+}
+
+priv fn drive(t: Trial) -> str needs { std.sys.Process, std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    if !t.adb.is_empty() { std.sys.Fs.create_dir_mode(t.dir, 0o700)? }
+    identify(t)?
+    let launch = launch_times(observe(t, "launch", ["shell", "am start -W -S -n $APP/$UI.main.SplashActivity"])?)?
+    let window = "dumpsys window | grep mCurrentFocus"
+    foreground(observe(t, "window", ["shell", "sleep 3; $window"])?)?
+    let memory = observe(t, "memory", ["shell", "dumpsys meminfo $APP"])?
+    let frames = observe(t, "frames", ["shell", "dumpsys gfxinfo $APP framestats"])?
+    let stats = metrics(memory, frames)?
+    let dump_args: Vec<str> = ["exec-out", "uiautomator", "dump", "/dev/tty"]
+    let before = observe(t, "before.xml", dump_args)?
+    check_focus(before, "0", FIRST)?
+    foreground(observe(t, "ready", ["shell", window.clone()])?)?
+    require(observe(t, "input", ["shell", "input keyevent DPAD_RIGHT && echo DPAD_RIGHT"])? == "DPAD_RIGHT", "missing Right")?
+    let after = observe(t, "after.xml", dump_args)?
+    require(before != after, "repeated capture")?
+    check_focus(after, "1", SECOND)?
+    foreground(observe(t, "final", ["shell", window.clone()])?)?
+    "$launch foreground=Browse DPAD_RIGHT=0:$FIRST->1:$SECOND $stats"
+}
+
+priv fn arguments(args: Vec<str>) -> Trial fails { Invalid } {
+    let usage = "tv capture DIR SERIAL AVD SHA256 /absolute/path/to/adb | tv replay DIR SERIAL AVD SHA256"
+    require((args.len() == 6 && args[0] == "capture" && args[5].starts_with("/") && args[5].ends_with("/adb")) ||
+        (args.len() == 5 && args[0] == "replay"), usage)?
+    let port = count(std.text.strip_prefix(args[2], "emulator-") ?? "", "emulator port")?
+    require(port >= 5554 && port <= 5682 && port % 2 == 0, "expected emulator serial")?
+    require(!args[1].is_empty() && !args[3].is_empty(), usage)?
+    for i in 0..args[3].len() {
+        let b = args[3].byte(i)
+        require(std.text.is_ascii_alnum(b) || b == 45 || b == 95 || b == 46, "invalid AVD name")?
+    }
+    require(args[4].len() == 64 && (try std.enc.hex_decode_vec(args[4])).is_ok(), "expected SHA-256")?
+    Trial { dir: args[1].clone(), serial: args[2].clone(), avd: args[3].clone(), digest: args[4].clone(), adb: args.get_cloned(5) ?? "" }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio } {
+    let trial = arguments(std.os.args()) catch { Invalid { reason } => {
+        std.sys.Stdio.eprintln(reason)
+        return 2
+    } }
+    let report = drive(trial) catch {
+        Invalid { reason } => { std.sys.Stdio.eprintln(reason); return 1 },
+        std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("trial I/O failed $kind"); return 1 },
+    }
+    std.sys.Stdio.write_out("$report\n") catch { std.sys.IoError { .. } => return 1 }
+    0
+}

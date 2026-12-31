@@ -46,8 +46,8 @@ Use the existing number-key seek case first. With number-key seeking enabled on 
 
 ## First implementation changes
 
-1. Add a pull request job beside [the existing build](../.github/workflows/CI.yml). Repeat the original seek test on JDK 11 and assemble the four F-Droid debug outputs on JDK 17. Require a nonempty test run. Removing the new job leaves the existing build intact.
-2. Put the Blood TV driver in `tools/` with a verification skill under `.agents/skills/`. Require the installed digest and TV profile before sending keys. Compare launch, foreground, focus, frame and memory records. Duplicate one frame to prove that stale focus fails. Keep raw captures outside Git. The driver can be removed without touching the app.
+1. The [pull request job](../.github/workflows/reference.yml) runs the original seek test on JDK 11 and assembles the four F-Droid debug outputs on JDK 17. The [Blood verifier](../tools/reference/) requires one passing test and checks package identities. Removing that job leaves [the existing build](../.github/workflows/CI.yml) intact.
+2. Run the [Blood TV driver](../tools/tv/) with the [verification skill](../.agents/skills/verify-smarttube/SKILL.md). Require the installed digest and TV profile before sending keys. Compare launch, foreground, focus, frame and memory records. Replay the same focus dump twice to prove that stale focus fails. Keep raw captures outside Git. The driver can be removed without touching the app.
 3. Compare the installed players on the same silent H.264 clip. Keep an instrumented original separate from the unmodified package. Capture the measured duration, key consumption, requested seek, playback position and subsequent frames. Remove the test fixture without changing how ordinary links resolve.
 4. After these comparisons and independent review, isolate the first Blood decision in `common/`. Compare it with `PlayerUIController.handleNumKeys` before connecting it to input. Preserve the original float rounding. For a duration of 16,777,219 ms, key 3 requests 5,033,166 ms. Keep the original handler available until every target passes.
 

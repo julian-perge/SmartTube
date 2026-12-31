@@ -1,0 +1,66 @@
+namespace tv
+
+priv const FIRST: str = "[92,281][533,742]"
+priv const SECOND: str = "[523,281][964,742]"
+
+priv fn attribute(node: xml.Token, buf: [u8], key: str) -> str {
+    let .Some(a) = node.attr_qualified(buf, key) else { return "" }
+    a.value(buf)
+}
+
+priv fn check_focus(raw: str, index: str, bounds: str) fails { Invalid } {
+    let suffix = "UI hierchary dumped to: /dev/tty"
+    let body = std.text.strip_suffix(raw, suffix) ?? raw.clone()
+    let parts = body.split("&")
+    for i in 1..parts.len() {
+        let entity = "&${parts[i]}"
+        require(xml.decode(entity) != entity, "invalid XML reference")?
+    }
+    let scanner = xml.Scanner.with_options(xml.Options {
+        max_token_bytes: LIMIT, max_attributes: 64, max_buffer_bytes: LIMIT, reject_duplicate_attrs: true,
+    })
+    scanner.try_push(body) catch { e => fail Invalid { reason: "XML $e" } }
+    scanner.finish()
+    let depth: u64 = 0
+    let found = false
+    let closed = false
+    loop {
+        let step = scanner.next() catch { e => fail Invalid { reason: "XML $e" } }
+        if step is .Eof { break }
+        let .Token { token } = step else { fail Invalid { reason: "incomplete XML" } }
+        let buf = scanner.buffer()
+        let name = token.qualified(buf)
+        match token.kind {
+            .Pi => require(token.start == 0 && body.starts_with("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>"), "XML declaration")?,
+            .Text => require(std.bytes.trim_ascii(token.content(buf)).is_empty(), "XML text")?,
+            .StartTag | .EmptyTag => {
+                require(!closed && depth < 128, "repeated or deep hierarchy")?
+                if depth == 0 {
+                    require(token.kind is .StartTag && std.bytes.eq(name, b"hierarchy"), "expected hierarchy")?
+                } else {
+                    require(std.bytes.eq(name, b"node"), "expected node")?
+                    let focused = attribute(token, buf, "focused")
+                    require(focused == "true" || focused == "false", "invalid focus flag")?
+                    if focused == "true" {
+                        require(!found, "multiple focused nodes")?
+                        require(attribute(token, buf, "package") == APP &&
+                            attribute(token, buf, "class") == "android.widget.FrameLayout" &&
+                            attribute(token, buf, "index") == index &&
+                            attribute(token, buf, "bounds") == bounds, "expected focus on card $index $bounds")?
+                        found = true
+                    }
+                }
+                if token.kind is .StartTag { depth += 1 }
+            },
+            .EndTag => {
+                require(depth > 0, "extra closing tag")?
+                depth -= 1
+                let expected = if depth == 0 { "hierarchy" } else { "node" }
+                require(std.bytes.eq(name, expected), "mismatched XML")?
+                closed = depth == 0
+            },
+            _ => fail Invalid { reason: "unexpected XML token" },
+        }
+    }
+    require(closed && found, "incomplete hierarchy or missing focus")?
+}
