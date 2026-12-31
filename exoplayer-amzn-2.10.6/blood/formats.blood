@@ -1,0 +1,65 @@
+namespace sidx
+
+pub type FormatMetric = i32 where self >= 0
+
+pub struct DashFormat {
+    pub has_url: bool,
+    pub has_global_segments: bool,
+    pub tag: Option<i32>,
+    pub codec: str,
+    pub language: Option<str>,
+    pub height: FormatMetric,
+    pub bitrate: FormatMetric,
+}
+
+pub enum DashSet {
+    Mp4Video,
+    WebmVideo,
+    Mp4Audio { language: Option<str> },
+    WebmAudio { language: Option<str> },
+}
+
+@derive(Copy)
+priv struct FormatRank {
+    index: u64,
+    height: i32,
+    bitrate: i32,
+}
+
+priv fn matches_dash_set(format: DashFormat, set: DashSet) -> bool {
+    let codec = format.codec
+    match set {
+        .Mp4Video => codec.starts_with("avc") || codec.starts_with("av01"),
+        .WebmVideo => codec.starts_with("vp9") || codec.starts_with("vp09"),
+        .Mp4Audio { language } =>
+            (codec.starts_with("mp4a") || codec.starts_with("ec-3") || codec.starts_with("ac-3"))
+                && (format.language ?? "default") == (language ?? "default"),
+        .WebmAudio { language } =>
+            (codec.starts_with("vorbis") || codec.starts_with("opus"))
+                && (format.language ?? "default") == (language ?? "default"),
+    }
+}
+
+pub fn select_dash_formats(formats: [DashFormat], set: DashSet) -> Vec<u64> {
+    let ranked: Vec<FormatRank> = []
+    for index in 0..formats.len() {
+        let format = formats[index]
+        if !format.has_url || format.has_global_segments || (format.tag ?? 0) <= 50 {
+            continue
+        }
+        if matches_dash_set(format, set) {
+            ranked.push(FormatRank { index, height: format.height, bitrate: format.bitrate })
+        }
+    }
+    ranked.sort_by { a, b =>
+        b.height.cmp(a.height).then(b.bitrate.cmp(a.bitrate)).then(a.index.cmp(b.index))
+    }
+    let selected: Vec<u64> = []
+    for i in 0..ranked.len() {
+        let rank = ranked[i]
+        if i == 0 || rank.height != ranked[i - 1].height || rank.bitrate != ranked[i - 1].bitrate {
+            selected.push(rank.index)
+        }
+    }
+    selected
+}
