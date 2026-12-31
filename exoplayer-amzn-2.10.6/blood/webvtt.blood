@@ -1,0 +1,85 @@
+namespace sidx
+
+priv const WEBVTT_MAX_DURATION_US: i64 = 10_000_000
+priv const WEBVTT_UNSET_DIMENSION_BITS: u32 = 1
+
+pub struct WebvttCue {
+    pub start_us: i64
+    pub end_us: i64
+    pub text: str
+    pub line: f32
+    pub position: f32
+}
+
+pub enum WebvttOutput {
+    Positioned(u64),
+    Normal(str),
+}
+
+@derive(Copy)
+pub struct InvalidWebvttEventIndex {}
+
+priv struct WebvttInterval {
+    priv start_us: i64
+    priv end_us: i64
+    priv normal_text: Option<str>
+}
+
+pub struct WebvttTimeline {
+    priv intervals: Vec<WebvttInterval>
+    priv events: Vec<i64>
+}
+
+pub fn WebvttTimeline.new(cues: [WebvttCue]) -> WebvttTimeline fails { std.Overflow } {
+    if cues.len() > std.i64.MAX.to_u64() / 2 { fail std.Overflow {} }
+    let intervals = Vec.with_capacity<WebvttInterval>(cues.len())
+    let events = Vec.with_capacity<i64>(2 * cues.len())
+    for cue in cues {
+        let duration = cue.end_us.checked_sub(cue.start_us)?
+        let end_us = if duration > WEBVTT_MAX_DURATION_US {
+            cue.start_us.checked_add(WEBVTT_MAX_DURATION_US)?
+        } else { cue.end_us }
+        let normal = cue.line.to_bits() == WEBVTT_UNSET_DIMENSION_BITS
+            && cue.position.to_bits() == WEBVTT_UNSET_DIMENSION_BITS
+        let normal_text: Option<str> = if normal { .Some(cue.text.clone()) } else { .None }
+        intervals.push(WebvttInterval { start_us: cue.start_us, end_us, normal_text })
+        events.push(cue.start_us)
+        events.push(end_us)
+    }
+    events.sort()
+    WebvttTimeline { intervals, events }
+}
+
+pub fn WebvttTimeline.event_count(timeline: WebvttTimeline) -> u64 {
+    timeline.events.len()
+}
+
+pub fn WebvttTimeline.event_time(timeline: WebvttTimeline, index: i64) -> i64 fails { InvalidWebvttEventIndex } {
+    if index < 0 || index.to_u64() >= timeline.event_count() { fail InvalidWebvttEventIndex {} }
+    timeline.events[index.to_u64()]
+}
+
+pub fn WebvttTimeline.next_event_index(timeline: WebvttTimeline, time_us: i64) -> i64 {
+    let index = timeline.events.view_of().partition_point({ time => time <= time_us })
+    if index == timeline.event_count() { -1 } else { index.to_i64() }
+}
+
+pub fn WebvttTimeline.cues_at(timeline: WebvttTimeline, time_us: i64) -> Vec<WebvttOutput> {
+    let active: Vec<WebvttOutput> = []
+    let normal_text = ""
+    let has_normal = false
+    for index in 0..timeline.intervals.len() {
+        let interval: view WebvttInterval = timeline.intervals[index]
+        if interval.start_us <= time_us && time_us < interval.end_us {
+            if interval.normal_text is .Some(text) {
+                if has_normal { normal_text.push("\n") }
+                normal_text.push(text)
+                has_normal = true
+            } else {
+                active.push(.Positioned(index))
+            }
+        }
+    }
+    if has_normal { active.push(.Normal(normal_text)) }
+    active
+}
