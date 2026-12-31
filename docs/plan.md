@@ -190,6 +190,16 @@ Use `next_pts_us()` for the next expected picture time. Pass each returned buffe
 
 On `Invalid`, release the buffer without drawing and stop the attempt. Stop on a failed release too. Start a new queue and isolate all old decoder callbacks on every seek, including empty end buffers. Empty buffers carry no picture timestamp to check. Even a stale picture can share a timestamp with the new seek. Reordered output, codecs requiring more than eight pending inputs, and presentation timing remain open.
 
+### Computing release times
+
+Use one [FrameClock](../exoplayer-amzn-2.10.6/blood/release.blood) per offline playback sequence. Pass the picture timestamp in microseconds and the requested release time in nanoseconds to `adjust`. The return value is in nanoseconds. Call `reset` when the original helper starts a new sequence.
+
+After six timestamp changes the clock uses the mean interval since synchronization. Repeating a timestamp keeps the count unchanged. Drift greater than 20 ms starts a new sequence.
+
+Pass `.None` when the display period or sample is unavailable, including the original unset sentinel. With a supplied sample and positive period, the clock selects the nearest display refresh, takes the earlier one on a tie and subtracts 80 percent of the period. A nonpositive period or arithmetic overflow rejects the call without advancing the clock.
+
+This calculation does not read a display clock, submit a buffer or measure when a picture appeared. Removing the clock and its tests leaves the decoder queue and player unchanged.
+
 ## Comparisons
 
 Record the base revision, APK digest, device API and ABI, inputs, expected count, observed count and command results. Compare the same scenario on both builds. A missing observation cannot pass. Plant one wrong result per check and require it to name the failure. Track [differences](differences.tsv) and fail on new discrepancies or stale exceptions. Never weaken a check.

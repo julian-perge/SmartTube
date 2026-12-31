@@ -1,0 +1,119 @@
+namespace sidx
+
+priv fn release_rejected(mut clock: FrameClock, pts_us: i64, release_ns: i64, grid: Option<VsyncGrid>) -> bool {
+    let result: Option<i64> = try clock.adjust(pts_us, release_ns, grid)
+    result.is_none()
+}
+
+test "frame clock smooths at the sixth distinct advance and repeats the prediction" {
+    let clock = FrameClock.new()
+    assert clock.adjust(0, 100000000, .None)? == 100000000
+    for i in 1..6 {
+        let release_ns = 101000000 + i.to_i64() * 10000000
+        assert clock.adjust(i.to_i64() * 10000, release_ns, .None)? == release_ns
+        assert clock.adjust(i.to_i64() * 10000, release_ns + 1, .None)? == release_ns + 1
+    }
+    assert clock.adjust(61000, 161000000, .None)? == 160166666
+    assert clock.adjust(61000, 162000000, .None)? == 160166666
+    assert clock.adjust(70000, 171000000, .None)? == 170166666
+    let grid = VsyncGrid { sample_ns: 100000000, period_ns: 16666667 }
+    assert clock.adjust(70000, 171000000, .Some(grid))? == 153333335
+    assert clock.adjust(80000, 200166667, .None)? == 200166667
+    assert clock.adjust(80000, 201000000, .None)? == 201000000
+}
+
+test "frame clock reset drops a smoothed prediction" {
+    let clock = FrameClock.new()
+    for i in 0..7 {
+        let release_ns = 100000000 + i.to_i64() * 10000000
+        assert clock.adjust(i.to_i64() * 10000, release_ns, .None)? == release_ns
+    }
+    assert clock.adjust(60000, 161000000, .None)? == 160000000
+    clock.reset()
+    assert clock.adjust(60000, 161000000, .None)? == 161000000
+}
+
+test "frame clock divides negative frame spans toward zero" {
+    let clock = FrameClock.new()
+    for i in 0..6 {
+        let release_ns = 100000000 - i.to_i64() * 10000000
+        assert clock.adjust(-i.to_i64() * 10000, release_ns, .None)? == release_ns
+    }
+    assert clock.adjust(-61000, 39000000, .None)? == 39833334
+}
+
+test "frame clock keeps both 20 ms boundaries and resyncs beyond either" {
+    for drift in [-20000001i64, -20000000, 20000000, 20000001] {
+        let clock = FrameClock.new()
+        assert clock.adjust(0, 100000000, .None)? == 100000000
+        assert clock.adjust(10000, 110000000 + drift, .None)? == 110000000 + drift
+        let anchor_shift = if drift < -20000000 || drift > 20000000 { drift } else { 0 }
+        for i in 2..8 {
+            let release_ns = 101000000 + i.to_i64() * 10000000 + anchor_shift
+            let expected = if i >= 7 || (i == 6 && anchor_shift == 0) { release_ns - 1000000 } else { release_ns }
+            assert clock.adjust(i.to_i64() * 10000, release_ns, .None)? == expected
+        }
+    }
+}
+
+test "frame clock snaps on both sides of a sample and selects the earlier midpoint" {
+    let clock = FrameClock.new()
+    let grid = VsyncGrid { sample_ns: 100, period_ns: 10 }
+    for (release_ns, expected) in [(94i64, 82i64), (95, 82), (96, 92), (100, 92), (104, 92), (105, 92), (106, 102), (115, 102)] {
+        clock.reset()
+        assert clock.adjust(-1, release_ns, .Some(grid))? == expected
+    }
+    let odd_grid = VsyncGrid { sample_ns: -100, period_ns: 11 }
+    clock.reset()
+    assert clock.adjust(0, -94, .Some(odd_grid))? == -97
+}
+
+test "frame clock rejects invalid timing without consuming a frame" {
+    let clock = FrameClock.new()
+    for i in 0..6 {
+        let release_ns = 100000000 + i.to_i64() * 10000000
+        assert clock.adjust(i.to_i64() * 10000, release_ns, .None)? == release_ns
+    }
+    for period_ns in [0i64, -1, std.i64.MIN] {
+        let grid = VsyncGrid { sample_ns: 0, period_ns }
+        assert release_rejected(mut clock, 60000, 160000000, .Some(grid))
+    }
+    let wide_grid = VsyncGrid { sample_ns: std.i64.MIN, period_ns: 10 }
+    assert release_rejected(mut clock, 60000, 160000000, .Some(wide_grid))
+    assert release_rejected(mut clock, std.i64.MAX, 160000000, .None)
+    assert release_rejected(mut clock, 60000, std.i64.MIN, .None)
+    assert clock.adjust(61000, 161000000, .None)? == 160166666
+}
+
+test "frame clock rejects overflowing drift, prediction and vsync arithmetic" {
+    let clock = FrameClock.new()
+    assert clock.adjust(0, 0, .None)? == 0
+    assert release_rejected(mut clock, 0, std.i64.MIN, .None)
+    assert release_rejected(mut clock, 1, std.i64.MIN + 1, .None)
+    let large_pts = std.i64.MAX / 1000 - 10
+    let late_release = std.i64.MAX - 10000
+    clock.reset()
+    for i in 0..6 {
+        let release_ns = late_release + i.to_i64() * 1000
+        assert clock.adjust(large_pts + i.to_i64(), release_ns, .None)? == release_ns
+    }
+    assert release_rejected(mut clock, large_pts + 6, late_release + 6000, .None)
+    assert release_rejected(mut clock, -large_pts, late_release, .None)
+    clock.reset()
+    assert clock.adjust(0, 0, .None)? == 0
+    for i in 0..5 {
+        let pts_us = large_pts + i.to_i64()
+        assert clock.adjust(pts_us, pts_us * 1000, .None)? == pts_us * 1000
+    }
+    assert release_rejected(mut clock, large_pts + 5, (large_pts + 5) * 1000, .None)
+    clock.reset()
+    for (release_ns, grid) in [
+        (0i64, VsyncGrid { sample_ns: 0, period_ns: std.i64.MAX }),
+        (std.i64.MIN, VsyncGrid { sample_ns: std.i64.MIN, period_ns: 10 }),
+        (std.i64.MAX, VsyncGrid { sample_ns: std.i64.MAX - 1, period_ns: 10 }),
+        (std.i64.MIN + 6, VsyncGrid { sample_ns: std.i64.MIN + 5, period_ns: 10 }),
+    ] {
+        assert release_rejected(mut clock, 0, release_ns, .Some(grid))
+    }
+    assert clock.adjust(0, 1, .None)? == 1
+}
