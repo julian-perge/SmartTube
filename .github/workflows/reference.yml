@@ -72,12 +72,20 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Assemble the F-Droid debug APKs
-        run: ./gradlew --no-daemon --max-workers 2 :smarttubetv:assembleStfdroidDebug
+      - name: Assemble the F-Droid APKs
+        run: >-
+          ./gradlew --no-daemon --max-workers 2
+          :smarttubetv:assembleStfdroidDebug :smarttubetv:assembleStfdroidRelease
 
-      - name: Verify the test result and all four APKs
+      - name: Assemble the beta and stable APKs
+        run: >-
+          ./gradlew --no-daemon --max-workers 2
+          :smarttubetv:assembleStbetaDebug :smarttubetv:assembleStbetaRelease
+          :smarttubetv:assembleStstableDebug :smarttubetv:assembleStstableRelease
+
+      - name: Verify the test result and all 24 APK declarations
         run: |
-          "$RUNNER_TEMP/reference" \
+          "$RUNNER_TEMP/reference" --matrix \
             common/build/test-results/testStfdroidDebugUnitTest/TEST-*.PlayerUIControllerTest.xml \
-            smarttubetv/build/outputs/apk/stfdroid/debug \
+            smarttubetv/build/outputs/apk \
             "$ANDROID_HOME/build-tools/34.0.0/aapt"

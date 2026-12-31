@@ -21,14 +21,14 @@ test "only the requested passing Gradle case counts" {
 }
 
 test "verify the declared ABI and the contents of universal" {
-    let header = "package: name='app.smarttube.fdroid' versionCode='2497' versionName='33.07' other='1'\nsdkVersion:'21'\ntargetSdkVersion:'34'\nnative-code: "
+    let header = "package: name='app.smarttube.fdroid' versionCode='2497' versionName='33.07' compileSdkVersion='34'\nsdkVersion:'21'\ntargetSdkVersion:'34'\napplication-debuggable\nnative-code: "
     let x86 = "${header}'x86'"
-    assert matches(x86, "x86")
-    assert !matches(x86, "armeabi-v7a")
-    assert !matches(x86, "universal")
-    assert !matches(x86.replace("21", "22"), "x86")
-    assert !matches(x86.replace("fdroid", "beta"), "x86")
-    assert matches("${header}'arm64-v8a' 'armeabi-v7a' 'x86'", "universal")
+    assert matches(x86, "x86", fdroid(), true)
+    assert !matches(x86, "armeabi-v7a", fdroid(), true)
+    assert !matches(x86, "universal", fdroid(), true)
+    assert !matches(x86.replace("21", "22"), "x86", fdroid(), true)
+    assert !matches(x86.replace("fdroid", "beta"), "x86", fdroid(), true)
+    assert matches("${header}'arm64-v8a' 'armeabi-v7a' 'x86'", "universal", fdroid(), true)
 }
 
 test "a missing split and empty SDK tool output fail verification" {
@@ -41,5 +41,105 @@ test "a missing split and empty SDK tool output fail verification" {
         assert verify("result.xml", "apk", "aapt") == "missing SmartTube_fdroid_33.07_x86.apk"
         std.sys.write_text("apk/SmartTube_fdroid_33.07_x86.apk", "")?
         assert verify("result.xml", "apk", "aapt").starts_with("wrong package")
+    }
+}
+
+priv layer FixtureAapt: std.sys.Process needs { std.sys.Fs, std.sys.Process } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if cmd.program != "aapt" || cmd.args.len() != 3 || cmd.args[0] != "dump" ||
+            cmd.args[1] != "badging" || cmd.timeout_ns != 30000000000 {
+            fail std.sys.io(std.sys.IoKind.NotFound, "")
+        }
+        let bytes = std.sys.Fs.read(cmd.args[2])?
+        let .Ok(text) = try std.text.from_utf8_slice(bytes) else { fail std.sys.io(std.sys.IoKind.NotFound, "") }
+        std.sys.Output { status: .Code { code: 0 }, stdout: text, stderr: "" }
+    }
+    ..
+}
+
+priv fn fixture(name: str, kind: str, abi: str) -> str {
+    let app = if name == "fdroid" { "app.smarttube.fdroid" } else { "org.smarttube.$name" }
+    let minimum = if name == "fdroid" { "21" } else { "17" }
+    let flags = if kind == "debug" { "application-debuggable\n" } else { "" }
+    let arms = "'arm64-v8a' 'armeabi-v7a'"
+    let codes = if abi != "universal" { "'$abi'" } else if name == "fdroid" { "$arms 'x86'" } else { arms }
+    "package: name='$app' versionCode='2497' versionName='33.07' compileSdkVersion='34'\nsdkVersion:'$minimum'\ntargetSdkVersion:'34'\n${flags}native-code: $codes"
+}
+
+priv fn populate() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("result.xml", sample())?
+    for name in ["beta", "stable", "fdroid"] {
+        for kind in ["debug", "release"] {
+            let folder = "apk/st$name/$kind"
+            std.sys.Fs.make_dir_all(folder)?
+            for abi in ["arm64-v8a", "armeabi-v7a", "x86", "universal"] {
+                std.sys.write_text("$folder/SmartTube_${name}_33.07_$abi.apk", fixture(name, kind, abi))?
+            }
+        }
+    }
+}
+
+test "the four-file check rejects a release APK with the same name" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        populate()?
+        provide { FixtureAapt } {
+            let folder = "apk/stfdroid/debug"
+            assert verify("result.xml", folder, "aapt") == ""
+            std.sys.write_text("$folder/SmartTube_fdroid_33.07_x86.apk", fixture("fdroid", "release", "x86"))?
+            assert verify("result.xml", folder, "aapt").starts_with("wrong package")
+        }
+    }
+}
+
+test "every matrix folder requires the right universal and separate x86 split" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        populate()?
+        provide { FixtureAapt } {
+            assert matrix("result.xml", "apk", "aapt") == ""
+            for name in ["beta", "stable", "fdroid"] {
+                for kind in ["debug", "release"] {
+                    let folder = "apk/st$name/$kind"
+                    let stem = "$folder/SmartTube_${name}_33.07"
+                    let file = "${stem}_universal.apk"
+                    let original = fixture(name, kind, "universal")
+                    let wrong = if name == "fdroid" { original.replace(" 'x86'", "") } else { "$original 'x86'" }
+                    std.sys.write_text(file, wrong)?
+                    assert matrix("result.xml", "apk", "aapt").starts_with("$folder: wrong package")
+                    std.sys.write_text(file, original)?
+                    let split = "${stem}_x86.apk"
+                    std.sys.Fs.remove(split)?
+                    assert matrix("result.xml", "apk", "aapt").starts_with("$folder: missing ")
+                    std.sys.write_text(split, fixture(name, kind, "arm64-v8a"))?
+                    assert matrix("result.xml", "apk", "aapt").starts_with("$folder: wrong package")
+                    std.sys.write_text(split, fixture(name, kind, "x86"))?
+                }
+            }
+            assert matrix("result.xml", "apk", "aapt") == ""
+        }
+    }
+}
+
+test "matrix rejects altered badging and collapsed folders" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        populate()?
+        provide { FixtureAapt } {
+            let file = "apk/stbeta/release/SmartTube_beta_33.07_x86.apk"
+            let good = fixture("beta", "release", "x86")
+            for bad in [
+                good.replace("beta", "stable"), good.replace("17", "21"),
+                good.replace(":'34'", ":'33'"), good.replace("='34'", "='33'"),
+                good.replace("2497", "2498"), good.replace("33.07", "33.08"), fixture("beta", "debug", "x86"),
+            ] {
+                std.sys.write_text(file, bad)?
+                assert matrix("result.xml", "apk", "aapt").starts_with("apk/stbeta/release: wrong package")
+            }
+            std.sys.write_text(file, good)?
+            std.sys.write_text("apk/stbeta/release/extra.apk", good)?
+            assert matrix("result.xml", "apk", "aapt") == "apk/stbeta/release: unexpected additional APK"
+            std.sys.write_text("apk/stbeta/SmartTube_beta_33.07_x86.apk", good)?
+            assert matrix("result.xml", "apk", "aapt").starts_with("flattened APK")
+            std.sys.write_text("result.xml", sample().replace(SEEK, "wrong"))?
+            assert matrix("result.xml", "apk", "aapt").starts_with("expected one passing")
+        }
     }
 }

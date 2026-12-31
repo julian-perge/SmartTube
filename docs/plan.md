@@ -10,7 +10,7 @@ Use Blood 0.0.28 for the app, tools and checks. Look up each capability in the i
 
 ## What the original packages
 
-The [app build](../smarttubetv/build.gradle) defines three flavors. Each has a debug and a release build. Each build produces manifests for ARMv7, ARM64, x86 and universal. All target API 34. Only the F-Droid debug APK contents have been verified so far.
+The [app build](../smarttubetv/build.gradle) defines three flavors. Each has a debug and a release build. Each build produces APKs for ARMv7, ARM64, x86 and universal. All 24 original packages target API 34. Keep the separate x86 APK for each build. Only the F-Droid universal includes x86.
 
 | Flavor | Package | Minimum API | Runtime projects besides the app | External coordinates | Android components |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -26,7 +26,20 @@ The inventory describes the pinned revision above. Use the `area` column to look
 
 For example, the F-Droid build gets J2V8 from Maven. Beta and stable use the SharedModules project. Both map to `javascript`. Compare the results of the bundled scripts on each target before switching either binding.
 
-To refresh, initialize recursive submodules in a clean checkout. Use JDK 17 and run `./gradlew :smarttubetv:dependencies`. Compare each variant's resolved `RuntimeClasspath` entries with the matching scopes. Run the manifest and native library tasks for each variant, for example `./gradlew :smarttubetv:processStfdroidDebugManifest :smarttubetv:mergeStfdroidDebugNativeLibs`. Inspect the generated manifests, then compare the actual APK entries, manifest and DEX class names with the Android SDK tools. Check beta and stable universal contents separately. Their default ABI filter differs from F-Droid's.
+To refresh, initialize recursive submodules in a clean checkout. Use JDK 17 and run `./gradlew :smarttubetv:dependencies`. Compare each variant's resolved `RuntimeClasspath` entries with the matching scopes. Inspect the merged manifests, then compare the actual APK entries, manifest and DEX class names with the Android SDK tools.
+
+### Check all 24 APKs
+
+Follow the [pull request job](../.github/workflows/reference.yml) to build the verifier, run the original seek test on JDK 11 and assemble all six variants on JDK 17. Use separate Gradle invocations for F-Droid and the other flavors. The app selects plugins from the requested task names. Preserve the flavor and build type directories because debug and release use identical filenames.
+
+From the repository root, with the verifier on `PATH`, run
+
+```sh
+reference --matrix common/build/test-results/testStfdroidDebugUnitTest/TEST-*.PlayerUIControllerTest.xml \
+  smarttubetv/build/outputs/apk "$ANDROID_HOME/build-tools/34.0.0/aapt"
+```
+
+The verifier requires one passing seek test and four APKs in each folder. It checks the package, version, minimum, target and compile SDKs, debug flag and ABI list. To check F-Droid debug alone, omit `--matrix` and point it at `smarttubetv/build/outputs/apk/stfdroid/debug`. Verify signatures, native library contents, bytecode and device behavior separately.
 
 ## Order of work
 
@@ -46,7 +59,7 @@ Use the existing number-key seek case first. With number-key seeking enabled on 
 
 ## First implementation changes
 
-1. The [pull request job](../.github/workflows/reference.yml) runs the original seek test on JDK 11 and assembles the four F-Droid debug outputs on JDK 17. The [Blood verifier](../tools/reference/) requires one passing test and checks package identities. Removing that job leaves [the existing build](../.github/workflows/CI.yml) intact.
+1. Use the [Blood verifier](../tools/reference/) to [check all 24 APKs](#check-all-24-apks). Removing the matrix step and switching back to the four-file command preserves the original F-Droid check. The [existing push build](../.github/workflows/CI.yml) stays separate.
 2. Run the [Blood TV driver](../tools/tv/) with the [verification skill](../.agents/skills/verify-smarttube/SKILL.md). Require the installed digest and TV profile before sending keys. Compare launch, foreground, focus, frame and memory records. Replay the same focus dump twice to prove that stale focus fails. Keep raw captures outside Git. The driver can be removed without touching the app.
 3. Compare the installed players on the same silent H.264 clip. Keep an instrumented original separate from the unmodified package. Capture the measured duration, key consumption, requested seek, playback position and subsequent frames. Remove the test fixture without changing how ordinary links resolve.
 4. Run `blood test` in [common/blood](../common/blood/) to check the first playback decision. The package has no production callers. Removing it and its workflow step leaves the original handler intact.
