@@ -1,0 +1,69 @@
+namespace sidx
+
+@derive(Copy)
+pub struct Segment {
+    pub start_us: i64
+    pub duration_us: i64
+    pub offset: i64
+    pub size: i64
+}
+
+pub struct Index {
+    priv segments: Vec<Segment>
+}
+
+pub fn Index.len(index: Index) -> u64 {
+    index.segments.len()
+}
+
+pub fn Index.segment(index: Index, number: u64) -> Option<Segment> {
+    index.segments.get_cloned(number)
+}
+
+pub fn Index.previous(index: Index, request_us: i64) -> u64 {
+    let after = std.slice.partition_point(index.segments.view_of(), { s => s.start_us <= request_us })
+    std.num.max(after, 1) - 1
+}
+
+priv fn micros(ticks: i64, scale: i64) -> i64 {
+    let unit: i64 = 1000000
+    if scale % unit == 0 { return ticks / (scale / unit) }
+    if unit % scale == 0 { return ticks.checked_mul(unit / scale) ?? -1 }
+    let scaled = ticks.to_f64() * (unit.to_f64() / scale.to_f64())
+    if scaled >= std.i64.MAX.to_f64() { return -1 }
+    scaled.to_i64()
+}
+
+pub fn parse(data: [u8], box_start: i64) -> Option<Index> {
+    let r = std.bytes.Reader.new(data)
+    if box_start < 0 || (r.u32_be() ?? 0).to_u64() != data.len { return .None }
+    if r.u32_be() != .Some(0x73696478) || r.u32_be() != .Some(0x01000000) { return .None }
+    if r.skip(4).is_none() { return .None }
+    let scale = (r.u32_be() ?? 0).to_i64()
+    let ticks = r.i64_be() ?? -1
+    let relative = r.i64_be() ?? -1
+    if scale == 0 || ticks < 0 || relative < 0 || r.u16_be() != .Some(0) { return .None }
+    let count = (r.u16_be() ?? 0).to_u64()
+    if count == 0 || r.remaining() != count * 12 { return .None }
+
+    let box_end = box_start.checked_add(data.len.to_i64()) ?? -1
+    if box_end < 0 { return .None }
+    let offset = box_end.checked_add(relative) ?? -1
+    let start = micros(ticks, scale)
+    if offset < 0 || start < 0 { return .None }
+    let segments = Vec.with_capacity<Segment>(count)
+    for i in 0..count {
+        let size = (r.i32_be() ?? 0).to_i64()
+        let delta = (r.u32_be() ?? 0).to_i64()
+        if size <= 0 || delta == 0 || r.skip(4).is_none() { return .None }
+        ticks = ticks.checked_add(delta) ?? -1
+        if ticks < 0 { return .None }
+        let end = micros(ticks, scale)
+        if end <= start { return .None }
+        segments.push(Segment { start_us: start, duration_us: end - start, offset: offset, size: size })
+        offset = offset.checked_add(size) ?? -1
+        if offset < 0 { return .None }
+        start = end
+    }
+    .Some(Index { segments: segments })
+}
