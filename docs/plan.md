@@ -82,6 +82,16 @@ Use one [SubtitlePresentation](../common/blood/subtitles.blood) per subtitle man
 
 `Some("")` means an empty cue reached the view. `None` means no cue reached it. The previous text survives an empty callback. Keep the original manager and view for rendering, styles and bitmap cues. Removing this offline comparison leaves both unchanged.
 
+## Remote key translation
+
+Keep one [translator](../common/blood/remote_keys.blood) per original KeyTranslator instance. Supply the callback and replacement bindings for the incoming key. An unmapped key leaves the shared flag unchanged. A mapped key release uses the last check, even when another key set it.
+
+For a directional press, check that playback is active with no overlay or dialog. Check again for a replacement if the callback was blocked. In a test with Right mapped to Volume Down, closing a dialog between the two checks allowed the replacement. The following release was consumed without a callback.
+
+An unchanged event keeps its identity and any character payload. A replacement copies the ten constructor fields with the new code and drops the character payload. Even a mapping to the same code creates a new event.
+
+Keep preference loading, callbacks and Android dispatch in the original activities. Removing the two remote_keys files removes only the offline comparison.
+
 ## Number keys
 
 [PlayerData.restoreState](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerData.java#L782) reads `video_player_data` for the selected profile. Pass that record to [`enabled_from_player_data`](../common/blood/lib.blood) and use the result as the handler's `enabled` argument. Pass an empty string for a missing record. Field 43 is zero-based. Java splits on `%OB%` and drops trailing empty fields. A missing field enables seeking. An empty field followed by a nonempty one disables it. A present value must equal `true` ignoring case, with no whitespace trimming.

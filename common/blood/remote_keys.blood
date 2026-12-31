@@ -1,0 +1,75 @@
+namespace number_seek
+
+priv const ACTION_DOWN: i32 = 0
+priv const ACTION_UP: i32 = 1
+priv const KEYCODE_DPAD_UP: i32 = 19
+priv const KEYCODE_DPAD_DOWN: i32 = 20
+priv const KEYCODE_DPAD_LEFT: i32 = 21
+priv const KEYCODE_DPAD_RIGHT: i32 = 22
+
+@derive(Copy, std.Eq)
+pub struct RemoteKeyEvent {
+    pub down_time: i64
+    pub event_time: i64
+    pub action: i32
+    pub key_code: i32
+    pub repeat_count: i32
+    pub meta_state: i32
+    pub device_id: i32
+    pub scan_code: i32
+    pub flags: i32
+    pub source: i32
+}
+
+@derive(Copy)
+pub struct RemoteKeyBinding {
+    pub has_callback: bool
+    pub replacement: Option<i32>
+}
+
+@derive(Copy)
+pub struct RemoteKeyContext {
+    pub playing: bool
+    pub overlay_shown: bool
+    pub dialog_shown: bool
+}
+
+@derive(Copy, std.Eq)
+pub enum RemoteTranslation {
+    Original
+    Replacement(RemoteKeyEvent)
+    Consumed
+    ConsumedWithCallback
+}
+
+@derive(Copy)
+pub struct RemoteKeyTranslator {
+    checked: bool
+}
+
+pub fn RemoteKeyTranslator.new() -> RemoteKeyTranslator {
+    RemoteKeyTranslator { checked: false }
+}
+
+pub fn RemoteKeyTranslator.translate(mut translator: RemoteKeyTranslator, event: RemoteKeyEvent,
+    binding: RemoteKeyBinding, first_context: RemoteKeyContext, second_context: RemoteKeyContext) -> RemoteTranslation {
+    if binding.has_callback && translator.check_event(event, first_context) {
+        return if event.action == ACTION_DOWN { .ConsumedWithCallback } else { .Consumed }
+    }
+
+    let .Some(code) = binding.replacement else { return .Original }
+    let context = if binding.has_callback { second_context } else { first_context }
+    if !translator.check_event(event, context) { return .Original }
+    let replacement = event
+    replacement.key_code = code
+    .Replacement(replacement)
+}
+
+priv fn RemoteKeyTranslator.check_event(mut translator: RemoteKeyTranslator, event: RemoteKeyEvent,
+    context: RemoteKeyContext) -> bool {
+    if event.action == ACTION_UP { return translator.checked }
+    let directional = event.key_code == KEYCODE_DPAD_UP || event.key_code == KEYCODE_DPAD_DOWN ||
+        event.key_code == KEYCODE_DPAD_LEFT || event.key_code == KEYCODE_DPAD_RIGHT
+    translator.checked = !directional || (context.playing && !context.overlay_shown && !context.dialog_shown)
+    translator.checked
+}
