@@ -46,12 +46,19 @@ test "a missing split and empty SDK tool output fail verification" {
 
 priv layer FixtureAapt: std.sys.Process needs { std.sys.Fs, std.sys.Process } {
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
-        if cmd.program != "aapt" || cmd.args.len() != 3 || cmd.args[0] != "dump" ||
-            cmd.args[1] != "badging" || cmd.timeout_ns != 30000000000 {
+        if cmd.program != "aapt" || cmd.timeout_ns != 30000000000 {
             fail std.sys.io(std.sys.IoKind.NotFound, "")
         }
-        let bytes = std.sys.Fs.read(cmd.args[2])?
+        let path = if cmd.args.len() == 3 && cmd.args[0] == "dump" && cmd.args[1] == "badging" {
+            cmd.args[2].clone()
+        } else if cmd.args.len() == 2 && cmd.args[0] == "list" {
+            "${cmd.args[1]}.list"
+        } else { fail std.sys.io(std.sys.IoKind.NotFound, "") }
+        let bytes = std.sys.Fs.read(path)?
         let .Ok(text) = try std.text.from_utf8_slice(bytes) else { fail std.sys.io(std.sys.IoKind.NotFound, "") }
+        if text.starts_with("!\n") {
+            return std.sys.Output { status: .Code { code: 1 }, stdout: text[2..text.len()].clone(), stderr: "" }
+        }
         std.sys.Output { status: .Code { code: 0 }, stdout: text, stderr: "" }
     }
     ..
@@ -66,6 +73,21 @@ priv fn fixture(name: str, kind: str, abi: str) -> str {
     "package: name='$app' versionCode='2497' versionName='33.07' compileSdkVersion='34'\nsdkVersion:'$minimum'\ntargetSdkVersion:'34'\n${flags}native-code: $codes"
 }
 
+priv fn listing(name: str, kind: str, abi: str) -> str {
+    let text = "AndroidManifest.xml\nclasses.dex\nclasses2.dex\nclasses3.dex\n"
+    if name != "fdroid" || kind == "debug" { text.push("classes4.dex\n") }
+    if name == "fdroid" && kind == "debug" {
+        for index in 5..=20 { text.push("classes$index.dex\n") }
+    }
+    for target in ["x86", "arm64-v8a", "armeabi-v7a"] {
+        if target == abi || (abi == "universal" && (target != "x86" || name == "fdroid")) {
+            text.push("lib/$target/libj2v8.so\nlib/$target/libglide-webp.so\n")
+            text.push("lib/$target/libconscrypt_jni.so\nlib/$target/libcronet.105.0.5195.68.so\n")
+        }
+    }
+    text
+}
+
 priv fn populate() needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.write_text("result.xml", sample())?
     for name in ["beta", "stable", "fdroid"] {
@@ -73,7 +95,9 @@ priv fn populate() needs { std.sys.Fs } fails { std.sys.IoError } {
             let folder = "apk/st$name/$kind"
             std.sys.Fs.make_dir_all(folder)?
             for abi in ["arm64-v8a", "armeabi-v7a", "x86", "universal"] {
-                std.sys.write_text("$folder/SmartTube_${name}_33.07_$abi.apk", fixture(name, kind, abi))?
+                let file = "$folder/SmartTube_${name}_33.07_$abi.apk"
+                std.sys.write_text(file, fixture(name, kind, abi))?
+                std.sys.write_text("$file.list", listing(name, kind, abi))?
             }
         }
     }
@@ -87,6 +111,49 @@ test "the four-file check rejects a release APK with the same name" {
             assert verify("result.xml", folder, "aapt") == ""
             std.sys.write_text("$folder/SmartTube_fdroid_33.07_x86.apk", fixture("fdroid", "release", "x86"))?
             assert verify("result.xml", folder, "aapt").starts_with("wrong package")
+        }
+    }
+}
+
+test "the four-file check rejects altered APK inventories and a failed listing" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        populate()?
+        provide { FixtureAapt } {
+            let folder = "apk/stfdroid/debug"
+            let file = "SmartTube_fdroid_33.07_x86.apk"
+            let good = listing("fdroid", "debug", "x86")
+            let native = "lib/x86/libj2v8.so"
+            assert verify("result.xml", folder, "aapt") == ""
+            for bad in [
+                "", good.replace("classes.dex\n", ""), "${good}classes.dex\n",
+                "${good}classes21.dex\n", good.replace("classes20.dex", "classes19.dex"),
+                good.replace("classes20.dex", "classes21.dex"), good.replace("$native\n", ""),
+                "$good$native\n", "${good}lib/x86/libextra.so\n",
+                good.replace(native, "lib/x86/libglide-webp.so"),
+                good.replace(native, "lib/x86/libextra.so"),
+                good.replace(native, "lib/arm64-v8a/libj2v8.so"),
+            ] {
+                std.sys.write_text("$folder/$file.list", bad)?
+                assert verify("result.xml", folder, "aapt").ends_with(file)
+            }
+            std.sys.write_text("$folder/$file.list", "!\n$good")?
+            assert verify("result.xml", folder, "aapt") == "aapt list failed for $file"
+        }
+    }
+}
+
+test "matrix rejects a release inventory with debug DEX and a beta universal with x86" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        populate()?
+        provide { FixtureAapt } {
+            let release = "apk/stfdroid/release/SmartTube_fdroid_33.07_x86.apk.list"
+            std.sys.write_text(release, listing("fdroid", "debug", "x86"))?
+            assert matrix("result.xml", "apk", "aapt").starts_with("apk/stfdroid/release: ")
+            std.sys.write_text(release, listing("fdroid", "release", "x86"))?
+            let universal = "apk/stbeta/debug/SmartTube_beta_33.07_universal.apk.list"
+            let good = listing("beta", "debug", "universal")
+            std.sys.write_text(universal, good.replace("lib/armeabi-v7a/", "lib/x86/"))?
+            assert matrix("result.xml", "apk", "aapt").starts_with("apk/stbeta/debug: ")
         }
     }
 }

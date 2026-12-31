@@ -70,15 +70,38 @@ priv fn filename(flavor: Flavor, abi: str) -> str {
     "SmartTube_${flavor.name}_${VERSION}_$abi.apk"
 }
 
+priv fn native_abis(abi: str, flavor: Flavor) -> Vec<str> {
+    if abi != "universal" { return [abi.clone()] }
+    if flavor.universal_x86 { return ["arm64-v8a", "armeabi-v7a", "x86"] }
+    ["arm64-v8a", "armeabi-v7a"]
+}
+
 priv fn matches(badging: str, abi: str, flavor: Flavor, debug: bool) -> bool {
-    let native = if abi != "universal" { "'$abi'" }
-        else if flavor.universal_x86 { "'arm64-v8a' 'armeabi-v7a' 'x86'" }
-        else { "'arm64-v8a' 'armeabi-v7a'" }
+    let native = std.text.join(native_abis(abi, flavor), "' '")
     let lines = badging.lines()
     let identity = "package: name='${flavor.app_id}' versionCode='2497' versionName='$VERSION' "
     !lines.is_empty() && lines[0].starts_with(identity) && lines[0].contains(" compileSdkVersion='34'") &&
         lines.contains("sdkVersion:'${flavor.minimum}'") && lines.contains("targetSdkVersion:'34'") &&
-        lines.contains("native-code: $native") && lines.contains("application-debuggable") == debug
+        lines.contains("native-code: '$native'") && lines.contains("application-debuggable") == debug
+}
+
+priv fn inventory_issue(listing: str, abi: str, flavor: Flavor, debug: bool) -> str {
+    let dex_count: u64 = if flavor.name != "fdroid" { 4 } else if debug { 20 } else { 3 }
+    let remaining = Set.new<str>()
+    remaining.insert("classes.dex")
+    for index in 2..=dex_count { remaining.insert("classes$index.dex") }
+    for target in native_abis(abi, flavor) {
+        for library in ["libconscrypt_jni.so", "libcronet.105.0.5195.68.so", "libglide-webp.so", "libj2v8.so"] {
+            remaining.insert("lib/$target/$library")
+        }
+    }
+    for entry in listing.lines() {
+        let relevant = entry.ends_with(".dex") || entry.ends_with(".so") ||
+            (entry.starts_with("lib/") && !entry.ends_with("/"))
+        if relevant && !remaining.remove(entry) { return "unexpected or duplicate $entry" }
+    }
+    if !remaining.is_empty() { return "missing ${remaining.items_view()[0]}" }
+    ""
 }
 
 priv fn check_seek(report: str) -> str needs { std.sys.Fs } {
@@ -111,6 +134,14 @@ priv fn check_folder(directory: str, aapt: str, flavor: Flavor, debug: bool) -> 
         if !matches(out.stdout, variant, flavor, debug) {
             return "wrong package, version, SDK, ABI or debug flag for $file"
         }
+        let list = std.sys.command(aapt)
+        std.sys.arg(mut list, "list")
+        std.sys.arg(mut list, "$directory/$file")
+        std.sys.timeout(mut list, 30000000000)
+        let .Ok(entries) = try std.sys.Process.run_status(list) else { return "cannot run aapt list for $file" }
+        if entries.timed_out || !(entries.status is .Code { code: 0 }) { return "aapt list failed for $file" }
+        let issue = inventory_issue(entries.stdout, variant, flavor, debug)
+        if !issue.is_empty() { return "$issue in $file" }
     }
     ""
 }
@@ -172,7 +203,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.St
         return 1
     }
     if all {
-        std.sys.Stdio.eprintln("Verified $SUITE.$SEEK and 24 APK declarations across six folders")
+        std.sys.Stdio.eprintln("Verified $SUITE.$SEEK and 24 APK declarations and inventories across six folders")
     } else {
         std.sys.Stdio.eprintln("Verified $SUITE.$SEEK and four F-Droid debug APKs")
     }
