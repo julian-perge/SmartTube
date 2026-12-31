@@ -30,6 +30,47 @@ test "runs preserve whitespace and prefer text over emoji" {
     assert shelf_title(shelf) == .Some(" A 🌱終")
 }
 
+test "scalar simpleText takes precedence over content" {
+    assert shelf_title(std.json.Value.parse("""
+    {"title":{"simpleText":true,"content":"unused"}}
+    """)?) == .Some("true")
+    assert shelf_title(std.json.Value.parse("""
+    {"title":{"simpleText":-0,"content":"unused"}}
+    """)?) == .Some("-0")
+}
+
+test "scalar content supplies the title after missing or null simpleText" {
+    assert item_title(std.json.Value.parse("""
+    {"videoRenderer":{"title":{"content":false},"headline":{"content":"unused"}}}
+    """)?) == .Some("false")
+    assert item_title(std.json.Value.parse("""
+    {"videoRenderer":{"title":{"simpleText":null,"content":1e+02},"headline":{"content":"unused"}}}
+    """)?) == .Some("1e+02")
+}
+
+test "scalar run text takes precedence over emoji" {
+    let shelf = std.json.Value.parse("""
+    {"title":{"runs":[
+        {"text":false,"emoji":{"emojiId":"unused"}},
+        {"text":1.0,"emoji":{"emojiId":"unused"}},
+        {"text":"","emoji":{"emojiId":"unused"}}
+    ]}}
+    """)?
+    assert shelf_title(shelf) == .Some("false1.0")
+}
+
+test "scalar emoji IDs contribute only for non-custom emoji without run text" {
+    let shelf = std.json.Value.parse("""
+    {"title":{"runs":[
+        {"text":null,"emoji":{"emojiId":true}},
+        {"emoji":{"emojiId":42}},
+        {"emoji":{"emojiId":false,"isCustomEmoji":true}},
+        {"emoji":{"emojiId":null}}
+    ]}}
+    """)?
+    assert shelf_title(shelf) == .Some("true42")
+}
+
 test "the first video renderer owns both title and headline" {
     let item = std.json.Value.parse("""
     {"gridVideoRenderer":{"title":null,"headline":{"content":"headline"}},
