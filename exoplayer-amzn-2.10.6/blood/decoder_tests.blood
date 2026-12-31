@@ -1,0 +1,86 @@
+namespace sidx
+
+priv fn decoder_clip(count: u64) -> (Initialization, Vec<u8>) {
+    let init = pair_init()
+    init.timescale = 2
+    let data = std.bytes.Bytes.new()
+    let segments = Vec.new<Segment>()
+    for i in 0..count {
+        let bytes = picture_pair()
+        bytes[79] = (2 * i).to_u8()
+        segments.push(Segment { start_us: i.to_i64() * 1000000, duration_us: 1000000,
+            offset: data.len().to_i64(), size: bytes.len().to_i64() })
+        data.push_bytes(bytes)
+    }
+    init.index = Index { segments }
+    (move init, std.bytes.Bytes.into_vec(move data))
+}
+
+test "eight outstanding pictures still allow end of input and both kinds of drain" {
+    let (init, file) = decoder_clip(4)
+    for combined in [false, true] {
+        let q = DecoderQueue.new(init.index.seek(0))
+        for i in 0..4 {
+            assert q.load(file, init) is .Loaded(_, _, 2)
+            let first = i.to_i64() * 138 + 120
+            assert q.submitted(first) && q.submitted(first + 12)
+        }
+        assert q.full() && q.len() == 8
+        assert !q.end_submitted()
+        assert q.load(file, init) is .End
+        assert q.load(file, init) is .End
+        assert q.end_submitted() && !q.end_submitted()
+        assert q.receive(0, 0, true) is .Invalid
+        assert q.receive(0, 1, true) is .Invalid
+        for i in 0..8 {
+            let pts = i.to_i64() * 500000
+            assert q.next_pts_us() == .Some(pts)
+            assert q.receive(pts, 1, combined && i == 7) is .Display
+        }
+        assert q.ended() == combined
+        if !combined { assert q.receive(-1, 0, true) is .Empty }
+        assert q.ended() && q.next_pts_us().is_none()
+        assert q.receive(0, 0, true) is .Invalid
+    }
+}
+
+test "a full decoder waits for an output before accepting the next picture" {
+    let (init, file) = decoder_clip(5)
+    let q = DecoderQueue.new(init.index.seek(1))
+    for i in 0..4 {
+        assert q.load(file, init) is .Loaded(_, _, 2)
+        let first = i.to_i64() * 138 + 120
+        assert q.submitted(first) && q.submitted(first + 12)
+    }
+    assert q.load(file, init) is .Loaded(4, _, 2)
+    assert q.pending().is_none() && !q.submitted(672)
+    assert q.receive(0, 0, false) is .Empty
+    assert q.receive(0, -1, false) is .Invalid
+    assert q.receive(500000, 1, false) is .Invalid
+    assert q.receive(0, 1, true) is .Invalid
+    assert q.len() == 8 && q.next_pts_us() == .Some(0)
+    assert q.receive(0, 1, false) is .DecodeOnly
+    assert q.load(file, init) is .Pending
+    assert q.pending().is_some() && !q.submitted(673)
+    assert q.submitted(672) && q.full()
+    assert q.next_pts_us() == .Some(500000)
+}
+
+test "output follows the selected cutoff at a fractional reset" {
+    let init = pair_init()
+    let file = pair_file()
+    for target in 1333333..=1333334 {
+        let cursor = init.index.seek(target.to_i64())
+        assert cursor.cutoff_us() == if target == 1333333 { 0 } else { 1333334 }
+        let q = DecoderQueue.new(cursor)
+        assert q.load([], init) is .Truncated && !q.end_submitted()
+        assert q.receive(1333000, 1, false) is .Invalid
+        assert q.load(file, init) is .Loaded(1, _, 2)
+        assert q.submitted(258) && !q.submitted(258)
+        let output = q.receive(1333000, 1, false)
+        if target == 1333333 { assert output is .Display }
+        else { assert output is .DecodeOnly }
+        assert q.receive(1333000, 1, false) is .Invalid
+        assert !q.ended() && !q.end_submitted()
+    }
+}

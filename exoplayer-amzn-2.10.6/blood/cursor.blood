@@ -22,6 +22,10 @@ pub fn Index.seek(index: Index, request_us: i64) -> Cursor {
     Cursor { decode_only_until_us, number }
 }
 
+pub fn Cursor.cutoff_us(cursor: Cursor) -> i64 {
+    cursor.decode_only_until_us
+}
+
 pub fn Cursor.next(mut cursor: Cursor, data: [u8], index: Index, track_id: u32, timescale: u32) -> Read {
     let number = cursor.number
     if number == index.len() { return .End }
