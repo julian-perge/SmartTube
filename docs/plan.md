@@ -114,6 +114,8 @@ Only an unchanged speed edit without a channel returns `Silent`. A named edit re
 
 ## Search titles
 
+Choose the [item type](../common/search/lib.blood) independently of the title. A channel takes precedence over a playlist or radio, followed by video, TV music and the tile's declared type. A channel renderer without text can supply the type while a video supplies the title. Keep an unsupported type as `Undefined`. Its original code is -1.
+
 Pass a parsed shelf or item to [`shelf_title` or `item_title`](../common/search/lib.blood). Both functions borrow fields from `std.json.Value` and return an owned string when they find a title. A missing title permits another lookup. An empty title ends the search, including an empty array of text runs.
 
 For a shelf, [WatchNextHelper](../MediaServiceCore/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/next/v2/gen/WatchNextHelper.kt#L130) tries the shelf itself, its header and the header's avatar. For an item, [CommonHelper](../MediaServiceCore/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/common/models/gen/CommonHelper.kt#L294) checks video, music, tile, playlist, channel, radio, Shorts and regular lockup titles in that order. Choose the item type separately. A channel can determine the type while a video supplies the title.
