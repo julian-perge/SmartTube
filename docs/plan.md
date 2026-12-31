@@ -166,6 +166,8 @@ Use [video_bounds](../common/blood/video_track.blood) to check one candidate aga
 
 Use compare_video to rank two formats. Equal IDs return zero even when the resolutions differ. For distinct IDs, HDR, frame rate and resolution contribute three, two and one point respectively. A tie with the same short codec name uses the signed bitrate difference. A missing left codec at that step raises MissingLeftVideoCodec. Keep the failure separate from a tie or an empty selection.
 
+Pass the Java default locale to the codec comparison. For ASCII names, Turkish and Azerbaijani lowercase capital I to a dotless i. This can change whether two short names match and whether bitrate breaks a tie. Codec weights stay the same.
+
 The offline comparison covers ASCII IDs and codecs, ordinary video dimensions or -1 for unknown, and finite frame rates. Keep the original player for device filtering, group traversal, overrides and playback. Remove the two video_track Blood files together to undo the comparison.
 
 ## DASH format selection

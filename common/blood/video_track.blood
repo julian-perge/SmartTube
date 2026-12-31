@@ -18,6 +18,9 @@ pub struct VideoPreferences {
 @derive(Copy)
 pub enum VideoBounds { Outside, Exact, Within }
 
+@derive(Copy)
+pub enum VideoCodecLocale { Default, Turkish, Azerbaijani }
+
 pub fn video_height(width: i32, height: i32) -> i32 {
     if width == -1 || height == -1 { return -1 }
     let ultra_wide = if height == 0 { width > 0 } else { width.to_f32() / height.to_f32() >= 2.0 }
@@ -45,8 +48,12 @@ pub fn video_is_hdr(format: VideoFormat) -> bool {
         codec.ends_with("10.0.110.09.16.09.0") || codec.ends_with("hdr")
 }
 
-pub fn video_short_codec(codec: str) -> str {
-    let name = std.text.ascii_lower_str(codec)
+pub fn video_short_codec(codec: str, locale: VideoCodecLocale) -> str {
+    let name = if (locale is .Turkish || locale is .Azerbaijani) && codec.contains("I") {
+        std.text.ascii_lower_str(codec.replace("I", "ı"))
+    } else {
+        std.text.ascii_lower_str(codec)
+    }
     if name.contains("av01") { return "av1" }
     if name.contains("avc") { return "avc" }
     if name.contains("vp9") || name.contains("vp09") { return "vp9" }
@@ -55,10 +62,10 @@ pub fn video_short_codec(codec: str) -> str {
     name
 }
 
-pub fn video_codec_equals(left: VideoFormat, right: VideoFormat) -> bool {
+pub fn video_codec_equals(left: VideoFormat, right: VideoFormat, locale: VideoCodecLocale) -> bool {
     let .Some(left_codec) = left.codec else { return false }
     let .Some(right_codec) = right.codec else { return false }
-    video_short_codec(left_codec) == video_short_codec(right_codec)
+    video_short_codec(left_codec, locale) == video_short_codec(right_codec, locale)
 }
 
 pub fn video_codec_weight(format: Option<VideoFormat>, preferences: VideoPreferences) -> i32 {
@@ -127,7 +134,8 @@ pub fn video_bounds(target: Option<VideoFormat>, candidate: Option<VideoFormat>,
 pub struct MissingLeftVideoCodec {}
 
 @overflow(wrap)
-pub fn compare_video(left: Option<VideoFormat>, right: Option<VideoFormat>) -> i32 fails { MissingLeftVideoCodec } {
+pub fn compare_video(left: Option<VideoFormat>, right: Option<VideoFormat>,
+    locale: VideoCodecLocale) -> i32 fails { MissingLeftVideoCodec } {
     let .Some(a) = left else { return -1 }
     let .Some(b) = right else { return 1 }
     if a.id == b.id { return 0 }
@@ -145,6 +153,6 @@ pub fn compare_video(left: Option<VideoFormat>, right: Option<VideoFormat>) -> i
     if video_size_less(a_size, b_size) { score -= 1 }
     else if video_size_less(b_size, a_size) { score += 1 }
     if score == 0 && a.codec.is_none() { fail MissingLeftVideoCodec {} }
-    if score == 0 && video_codec_equals(a, b) { return a.bitrate - b.bitrate }
+    if score == 0 && video_codec_equals(a, b, locale) { return a.bitrate - b.bitrate }
     score
 }
