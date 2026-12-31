@@ -45,15 +45,15 @@ set -- -O2 -fPIC -shared -Wl,-z,defs,-soname,libseek.so -ffp-contract=off -DWASM
 "$C" --target=i686-linux-android17 '-DABI="x86"' "$@" -o lib/x86/libseek.so
 ```
 
-Generate the same silent clip as the [ARM64 diagnostic](../). Use a fresh signing key for this build only.
+Generate the same silent clip as the [ARM64 diagnostic](../). Set UTC before linking because aapt2 uses the local time zone for ZIP timestamps. Use a fresh signing key for this build only.
 
 ```sh
 ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=320x180:rate=10 -t 100 -an -c:v libx264 -threads 2 -preset ultrafast -crf 30 -movflags +faststart assets/silent100seconds.mp4
 ffprobe -v error -show_entries stream=codec_name,duration,nb_frames assets/silent100seconds.mp4
+export TZ=UTC
 "$A/aapt2" link -I "$ANDROID_HOME/platforms/android-34/android.jar" --manifest AndroidManifest.xml -o base.apk
 unzip -p base.apk AndroidManifest.xml > linked.xml
 unzip -p base.apk resources.arsc > linked.arsc
-export TZ=UTC
 touch -t 200001010000 assets/silent100seconds.mp4 lib/*/libseek.so
 zip -X base.apk lib/*/libseek.so
 zip -0 -X base.apk assets/silent100seconds.mp4
