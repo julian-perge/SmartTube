@@ -92,6 +92,16 @@ For `SpeedUp` or `SpeedDown`, pass the current playback speed and both list sett
 
 [PlayerUIController.handleNumKeys](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/PlayerUIController.java#L767) reads duration twice. The first read must be positive. The second supplies the seek value. Key 3 on a 16,777,219 ms duration requests 5,033,166 ms after single-precision rounding. The controller sets the position, notifies the state controller and shows the time. The [Blood handler](../common/blood/lib.blood) returns whether it consumed the key separately from the signed position. Use `handle_with` for callbacks that need platform services.
 
+## Speed settings
+
+Pass the decoded settings to [`SpeedPreferences.restore`](../common/blood/speed_preferences.blood). [PlayerData](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerData.java#L782) restores the global, video and channel flags independently from fields 21, 29 and 56. Only the global flag keeps the current rate from field 15. Otherwise playback starts at 1.0. Keep the last rate from field 48 and the named rates from field 57. A mode edit selects one mode or turns all three off. It keeps the named rates.
+
+A [channel lookup](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerData.java#L558) in channel mode changes the current rate. A missing channel selects 1.0. A later call without a channel returns the current rate. Neither lookup requests a save.
+
+Retain the raw channel field alongside the named rates. [SpeedItem.fromString](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerData.java#L114) reads the four letters `null` as a missing ID. A live entry named `null` and a missing ID can serialize to the same text. Reloading can collapse them into one entry. The named map alone cannot reconstruct the record.
+
+Only an unchanged speed edit without a channel returns `Silent`. A named edit returns `Notify` even when it repeats the same value. In channel mode, a rate within the original single-precision tolerance of 1.0 removes that channel's entry. Keep the notification separate from the eventual write. Java still decodes and saves the profile.
+
 ## MP4 segment index
 
 Run `blood test` in [exoplayer-amzn-2.10.6/blood](../exoplayer-amzn-2.10.6/blood/). The original player still handles playback. The reader and its CI step can be removed independently.
