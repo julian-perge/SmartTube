@@ -14,15 +14,38 @@ pub trait Player {
     fn show_time(mut p: Self, ms: i64);
 }
 
+pub struct PlayerRecord {
+    pub raw: view str
+    fields: Vec<view str>
+}
+
+pub fn read_player_data(data: Option<str>) -> Option<PlayerRecord> from { data } {
+    let .Some(raw) = data else { return .None }
+    .Some(PlayerRecord.parse(raw))
+}
+
+pub fn PlayerRecord.parse(raw: str) -> PlayerRecord {
+    let fields = raw.split_views("%OB%")
+    let i: u64 = 0
+    while i < raw.len() && raw.byte(i) <= 32 { i += 1 }
+    let count = if i == raw.len() { 0 } else { fields.len() }
+    while count > 0 && fields[count - 1].is_empty() { count -= 1 }
+    fields.truncate(count)
+    PlayerRecord { raw: raw[0..raw.len()], fields }
+}
+
+pub fn PlayerRecord.len(record: PlayerRecord) -> u64 {
+    record.fields.len()
+}
+
+pub fn PlayerRecord.field(record: PlayerRecord, index: u64) -> Option<view str> {
+    record.fields.get_cloned(index)
+}
+
 pub fn enabled_from_player_data(record: str) -> bool {
-    let slot: u64 = 43
-    let fields = record.split_views("%OB%")
-    for i in slot..fields.len() {
-        if !fields[i].is_empty() {
-            return std.text.eq_ignore_ascii_case(fields[slot], "true")
-        }
-    }
-    true
+    let data = PlayerRecord.parse(record)
+    let .Some(value) = data.field(43) else { return true }
+    std.text.eq_ignore_ascii_case(value, "true")
 }
 
 pub fn handle_down<P: Player>(mut player: P, enabled: bool, key_code: i32) -> bool {
