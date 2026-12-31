@@ -1,0 +1,114 @@
+namespace sidx
+
+@derive(Copy)
+pub struct Sample {
+    pub pts_us: i64
+    pub position: i64
+    pub length: u64
+    pub sync: bool
+    pub decode_only: bool
+    pub first_nal: u8
+}
+
+pub struct Fragment {
+    pub samples: Vec<Sample>
+    pub annex_b: std.bytes.Bytes
+}
+
+priv fn box_body(mut r: std.bytes.Reader, name: str) -> Option<[u8]> {
+    let size = (r.u32_be() ?? 0).to_u64()
+    let .Some(kind) = r.take(4) else { return .None }
+    if size < 8 || std.bytes.cmp(kind, name) != .Equal { return .None }
+    r.take(size - 8)
+}
+
+priv fn sample_time_us(ticks: i64, scale: i64) -> i64 {
+    if scale % 1000 == 0 { return (ticks / (scale / 1000)).checked_mul(1000) ?? -1 }
+    if 1000 % scale == 0 { return ticks.checked_mul(1000000 / scale) ?? -1 }
+    let ms = ticks.to_f64() * (1000.0 / scale.to_f64())
+    if ms >= std.i64.MAX.to_f64() { return -1 }
+    ms.to_i64().checked_mul(1000) ?? -1
+}
+
+priv fn append_picture(data: [u8], sync: bool, mut output: std.bytes.Bytes) -> u8 {
+    let r = std.bytes.Reader.new(data)
+    let first: u8 = 0
+    let picture = false
+    while !r.is_empty() {
+        let size = (r.u32_be() ?? 0).to_u64()
+        if size < 2 { return 0 }
+        let .Some(unit) = r.take(size) else { return 0 }
+        if unit[0] & 128 != 0 { return 0 }
+        let kind = unit[0] & 31
+        if kind == 1 || kind == 5 {
+            if (kind == 5) != sync { return 0 }
+            picture = true
+        } else if kind != 6 { return 0 }
+        if first == 0 { first = kind }
+        output.push_u32_be(1)
+        output.push_bytes(unit)
+    }
+    if picture { first } else { 0 }
+}
+
+pub fn read_fragment(data: [u8], segment: Segment, track_id: u32, timescale: u32, request_us: i64) -> Option<Fragment> {
+    if data.len > 16777216 || segment.size != data.len.to_i64() || segment.offset < 0 { return .None }
+    if track_id == 0 || timescale == 0 || segment.start_us < 0 || segment.duration_us <= 0 { return .None }
+    let limit = segment.offset.checked_add(segment.size) ?? -1
+    if limit < 0 { return .None }
+    let boxes = std.bytes.Reader.new(data)
+    let .Some(moof) = box_body(mut boxes, "moof") else { return .None }
+    let .Some(mdat) = box_body(mut boxes, "mdat") else { return .None }
+    if !boxes.is_empty() { return .None }
+
+    let movie = std.bytes.Reader.new(moof)
+    let .Some(header) = box_body(mut movie, "mfhd") else { return .None }
+    if header.len != 8 || std.bytes.load_u32_be(header, 0) != 0 { return .None }
+    let .Some(traf) = box_body(mut movie, "traf") else { return .None }
+    if !movie.is_empty() { return .None }
+    let track = std.bytes.Reader.new(traf)
+    let .Some(tfhd) = box_body(mut track, "tfhd") else { return .None }
+    let .Some(tfdt) = box_body(mut track, "tfdt") else { return .None }
+    let .Some(trun) = box_body(mut track, "trun") else { return .None }
+    if !track.is_empty() || tfhd.len != 20 || tfdt.len != 12 { return .None }
+    let defaults = std.bytes.Reader.new(tfhd)
+    if defaults.u32_be() != .Some(0x20038) || defaults.u32_be() != .Some(track_id) { return .None }
+    let duration = (defaults.i32_be() ?? 0).to_i64()
+    if duration <= 0 || (defaults.i32_be() ?? -1) < 0 { return .None }
+    let flags = defaults.u32_be() ?? 0
+    let clock = std.bytes.Reader.new(tfdt)
+    if clock.u32_be() != .Some(0x01000000) { return .None }
+    let ticks = clock.i64_be() ?? -1
+    let scale = timescale.to_i64()
+    if ticks < 0 || micros(ticks, scale) != segment.start_us { return .None }
+
+    let run = std.bytes.Reader.new(trun)
+    if run.u32_be() != .Some(0x205) { return .None }
+    let count = (run.u32_be() ?? 0).to_u64()
+    let offset = (run.u32_be() ?? 0).to_u64()
+    let first_flags = run.i32_be() ?? -1
+    if first_flags < 0 || count == 0 || count > 65535 || run.remaining() != count * 4 { return .None }
+    if offset != data.len - mdat.len { return .None }
+    let end_ticks = ticks.checked_add(count.to_i64() * duration) ?? -1
+    if end_ticks < 0 || micros(end_ticks, scale) - segment.start_us != segment.duration_us { return .None }
+
+    let payload = std.bytes.Reader.new(mdat)
+    let samples = Vec.with_capacity<Sample>(count)
+    let annex_b = std.bytes.Bytes.with_capacity(mdat.len)
+    for i in 0..count {
+        let length = (run.u32_be() ?? 0).to_u64()
+        let position = limit - payload.remaining().to_i64()
+        let .Some(bytes) = payload.take(length) else { return .None }
+        let bits = if i == 0 { first_flags.to_u32() } else { flags }
+        let sync = (bits & 0x10000) == 0
+        if sync != (i == 0) { return .None }
+        let first_nal = append_picture(bytes, sync, mut annex_b)
+        if first_nal == 0 { return .None }
+        let pts_us = sample_time_us(ticks, scale)
+        if pts_us < 0 || (i > 0 && pts_us <= samples[i - 1].pts_us) { return .None }
+        samples.push(Sample { pts_us, position, length, sync, decode_only: pts_us < request_us, first_nal })
+        ticks += duration
+    }
+    if !payload.is_empty() { return .None }
+    .Some(Fragment { samples, annex_b })
+}
