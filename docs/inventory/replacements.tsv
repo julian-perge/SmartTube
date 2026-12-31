@@ -1,0 +1,32 @@
+area	original	candidate	verification
+shell	smarttubetv, MainApplication, SplashActivity and nine launcher shortcuts	ui.android NativeActivity, Blood route state	Dead/warm start, deep links, process death, icon aliases, back stack
+presenters	common/app and prefs	Typed Blood state, std.tasks, std.sys.Fs	Compare browse rows, menus, account gating and persisted selections
+tv	leanback-1.0.0 fork, Exo leanback, AndroidX UI, Material, Flexbox, 52Kit	ui, ui.android, text.font, original resources	D-pad traversal, recycled rows, dialogs, RTL, scale, animation, accessibility, low-end frame pacing
+navigation	fragment-1.1.0 fork, AndroidX lifecycle, ProcessPhoenix	Blood view stack and OS intents	Back, saved state, restore after restart, task ownership
+gestures	doubletapplayerview and slidableactivity	ui pointer events and timers	Tap zones, seek animation, swipe dismissal, mouse and touch
+chat	chatkit and youtubeapi/chat, comments	ui list and std.tasks	Live/replay ordering, badges, replies, pagination and focus
+controls	Exo UI, PlayerUIController, PlayerKeyTranslator	Blood input reducer and overlay	Numeric seek, remaps, speed, repeat, thumbnails, cancellation and live edge
+discovery	leanbackassistant, AndroidX tvprovider and recommendation	Platform TV APIs plus proven cold component entry needed	Search cursor, cached IDs, channel publishing and boot
+session	Exo mediasession, AndroidX media, common/misc	OS MediaSession and audio focus via native bindings, Blood remote state	Background playback, headset keys, DIAL, lounge, notification and restart
+jobs	WorkManager, startup, Room, SQLite and schedulers	schedule and sql.sqlite for local state, OS scheduler entry unresolved	Reboot, force-stop, locked boot, constraints and duplicate jobs
+contracts	MediaServiceCore/mediaserviceinterfaces	Blood types and service stand-ins	Replay each operation including empty, cancelled and error responses
+youtube	MediaServiceCore/youtubeapi	http, std.json, proto, xml and Blood models	Auth, browse, continuation, tracking, account actions, streams, throttling, offline recovery
+javascript	Local or Maven J2V8, WebView and assets	Evaluate existing native JS engine via FFI with Blood orchestration	Compare bundled script results, memory, API floors and update path. No drop-in engine verified
+browser	AndroidX browser and webkit, WebBrowserActivity	OS browsing surface or platform calls	Redirects, cookies, in-app behavior and back handling
+speech	net.gotev speech, TV search	Platform recognition and mic permissions	Voice intent, partial results, denial and cancel
+player	Amazon ExoPlayer 2.10.6 core and library, common/exoplayer	Blood timeline, queue, selectors and buffers, platform codec, surface, audio and clocks	Hardware formats, A/V sync, seeking, subtitles, DRM paths, AFR, HDR, frame drops, sleep and error recovery
+adaptive	Exo DASH, HLS and SmoothStreaming	xml, http, Blood playlist and segment state	Live manifests, discontinuity, range, track switch, captions, rebuffer
+sabr	Exo library/sabr, ExoMediaSourceFactory, SabrSessionRefresher	proto, http and Blood session state	UMP framing, live head, refresh, format swap, expired URL and seek
+net	OkHttp, Retrofit, Okio, Cronet, Conscrypt, NetCipher, DNSJava, Brotli, profiler, Exo sources	http, brotli, native TLS and DNS adapters	Proxy, DoH, redirects, trust, protocol fallback, ranges, cancellation, diagnostics and bandwidth
+formats	Gson, NanoJSON, JSONPath, json-smart, ASM, regex, protobuf	std.json, regex, proto, typed accessors	Missing fields, numeric widths, selectors and unsupported regex forms
+images	Glide, GIF, WebP, Exif, DiskLRU	image, cache and filesystem	Animated and transparent images, orientation, eviction, preview latency
+files	filepicker-lib, commons-io-2.8.0, BackupReceiverActivity	std.sys.Fs, zip, Android content resolver	URI grants, MediaStore, legacy preferences, backup and Drive restore
+updates	appupdatechecker2 and AndroidX FileProvider	http, OS package installer and URI grants	Channel, architecture, cancellation, launch permissions and upgrade retention
+helpers	sharedutils, slf4j	std.Log, log, std.time, std.url, std.sys	Formatting, locale, logging and file compatibility
+async	Rx 1 and 2, Kotlin, coroutines, Guava, AndroidX futures	std.tasks, Channel, Map, schedule	Disposal, completion order, timeouts and foreground callbacks
+runtime	multidex, annotations, parcel helpers	Blood compilation and explicit data contracts	Inspect every archive and nested asset, verify OS marshaling
+crash	Firebase, GMS, Dagger, inject and transport	Blood crash state and approved native reporting path needed	Flavor gating, opt-in behavior, offline queue, startup and delivery unproven
+cast	Exo Cast extension, absent from runtime	Keep as reference	Verify dependency absence before attributing phone control to Cast
+codecs	Exo FFmpeg, FLAC, Opus, VP9 extensions, absent	Platform codecs first	Check actual decoder selection against hardware, preserve fallback behavior
+demo	Exo demos, GVR and IMA outside build	Preserve examples as test inputs	No runtime replacement inferred
+fixtures	sharedtests, Exo testutils, Robolectric and playbacktests	Blood tests, stand-ins and device comparisons	Preserve negative fixtures, timing and cancellation cases
