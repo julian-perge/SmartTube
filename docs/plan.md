@@ -86,6 +86,16 @@ For `SpeedUp` or `SpeedDown`, pass the current playback speed and both list sett
 
 [PlayerUIController.handleNumKeys](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/PlayerUIController.java#L767) reads duration twice. The first read must be positive. The second supplies the seek value. Key 3 on a 16,777,219 ms duration requests 5,033,166 ms after single-precision rounding. The controller sets the position, notifies the state controller and shows the time. The [Blood handler](../common/blood/lib.blood) returns whether it consumed the key separately from the signed position. Use `handle_with` for callbacks that need platform services.
 
+## MP4 segment index
+
+Run `blood test` in [exoplayer-amzn-2.10.6/blood](../exoplayer-amzn-2.10.6/blood/). The original player still handles playback. The reader and its CI step can be removed independently.
+
+Pass one complete version 1 `sidx` box and its absolute byte position to [parse](../exoplayer-amzn-2.10.6/blood/lib.blood). The reader accepts a standard eight-byte header, zero flags and reserved bits, and direct references with positive sizes and increasing times. It rejects empty indexes, indirect references and values outside signed 64-bit offsets or times. The caller must check the referenced ranges against the media.
+
+[FragmentedMp4Extractor](../exoplayer-amzn-2.10.6/library/core/src/main/java/com/google/android/exoplayer2/extractor/mp4/FragmentedMp4Extractor.java#L1118) scales each cumulative endpoint before subtracting the previous one. The first byte offset is relative to the end of the box. `Index.previous` takes microseconds and returns the last segment starting at or before the request, clamped to the first or last segment.
+
+Keep the playback request when choosing the segment. For the 100-second fixture, the 30-second request selects the segment at 25 seconds. The decoder still needs the original request to decide which pictures to display.
+
 ## Comparisons
 
 Record the base revision, APK digest, device API and ABI, inputs, expected count, observed count and command results. Compare the same scenario on both builds. A missing observation cannot pass. Plant one wrong result per check and require it to name the failure. Track [differences](differences.tsv) and fail on new discrepancies or stale exceptions. Never weaken a check.

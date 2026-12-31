@@ -43,6 +43,17 @@ jobs:
           blood test
           blood build -o "$RUNNER_TEMP/tv"
 
+      - name: Check the Blood MP4 index reader
+        working-directory: exoplayer-amzn-2.10.6/blood
+        env:
+          BLOOD_NO_VERDICT_CACHE: '1'
+        run: |
+          blood check
+          blood lint
+          blood test
+          blood test --release
+          blood test --engine vm
+
       - name: Check the Blood number-key handler
         working-directory: common/blood
         env:

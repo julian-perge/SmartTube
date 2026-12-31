@@ -1,0 +1,77 @@
+namespace sidx
+
+priv fn two_segments(scale: u32, earliest: u64, relative: u64) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be(64)
+    b.push_str("sidx")
+    b.push_u32_be(0x01000000)
+    b.push_u32_be(7)
+    b.push_u32_be(scale)
+    b.push_u64_be(earliest)
+    b.push_u64_be(relative)
+    b.push_u16_be(0)
+    b.push_u16_be(2)
+    for size in 11..13 {
+        b.push_u32_be(size.to_u32())
+        b.push_u32_be(1)
+        b.push_u32_be(0)
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+test "scale cumulative endpoints and count bytes from the box end" {
+    let data = two_segments(3, 2, 9)
+    let .Some(index) = parse(data, 100) else {
+        assert false
+        return
+    }
+    assert index.len() == 2
+    let .Some(a) = index.segment(0) else {
+        assert false
+        return
+    }
+    let .Some(b) = index.segment(1) else {
+        assert false
+        return
+    }
+    assert a.start_us == 666666 && a.duration_us == 333334
+    assert b.start_us == 1000000 && b.duration_us == 333333
+    assert a.offset == 173 && a.size == 11
+    assert b.offset == 184 && b.size == 12
+    assert index.segment(2).is_none()
+    assert index.previous(std.i64.MIN) == 0
+    assert index.previous(999999) == 0
+    assert index.previous(1000000) == 1
+    let request_us: i64 = 1100000
+    assert index.previous(request_us) == 1
+    assert request_us != b.start_us
+    assert index.previous(std.i64.MAX) == 1
+}
+
+test "reject every truncated prefix and malformed direct index" {
+    let data = two_segments(3, 2, 9)
+    for n in 0..data.len() {
+        assert parse(data.view_of()[0..n], 0).is_none()
+    }
+    let fields: Vec<u64> = [3, 4, 8, 11, 19, 36, 39, 40, 43, 47, 52]
+    for field in fields {
+        let bad = data.clone()
+        bad[field] = if bad[field] == 0 { 128 } else { 0 }
+        assert parse(bad, 0).is_none()
+    }
+    assert parse(data, -1).is_none()
+    assert parse(two_segments(2000000, 0, 0), 0).is_none()
+}
+
+test "reject overflow in box end, first byte, segment end, ticks and microseconds" {
+    let max = std.i64.MAX
+    let data = two_segments(1, 0, 9)
+    assert parse(data, max).is_none()
+    assert parse(data, max - 64).is_none()
+    assert parse(data, max - 95).is_none()
+    assert parse(data, max - 96).is_some()
+    assert parse(two_segments(1000000, max.to_u64(), 0), 0).is_none()
+    assert parse(two_segments(1, 9223372036854, 0), 0).is_none()
+    assert parse(two_segments(3, max.to_u64(), 0), 0).is_none()
+    assert parse(two_segments(3, 0, std.u64.MAX), 0).is_none()
+}
