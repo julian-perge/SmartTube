@@ -1,4 +1,6 @@
 scenario	variant	abi	api	reference	observed	reason	evidence
+Object or array in a title string field	Offline search conversion	host	JVM	Gson rejected the response	The selector could return another title or no title	The selector receives parsed values and cannot reject the response	plan.md#search-titles
+Oversized number in a title	Offline search conversion	host	JVM	Gson rejected 1024 consecutive nines	The Blood parser retained the token	The two number scanners accept different inputs	plan.md#search-titles
 Kawi and Nag Mundari digits in saved speeds	Original Helpers on two Android TV images	x86	33 and 34	API 33 returned defaults on 20 digits and two mixed values	API 34 threw on conversion	Only the API 34 numeric check accepted these digits	plan.md#speed-settings
 New decimal digits in saved speeds	Original Helpers and initial Blood reader	x86	34	Android returned defaults for 80 digits and eight mixed tokens	Blood reported conversion errors	The initial matcher used newer Unicode decimal ranges than the guest	plan.md#speed-settings
 Three Unicode speed tokens	Original Helpers on JDK 11 and Android TV	arm64-v8a	34	JDK 11 returned defaults	Android threw on float conversion and Blood returned Malformed	Only Android accepted these digits in the original numeric check	plan.md#speed-settings

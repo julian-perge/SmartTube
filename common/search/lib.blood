@@ -5,23 +5,44 @@ priv fn field(parent: Option<view std.json.Value>, key: str) -> Option<view std.
     value.get_view(key)
 }
 
+priv fn is_custom_emoji(emoji: std.json.Value) -> bool {
+    let .Some(custom) = emoji.get_view("isCustomEmoji") else { return false }
+    if custom.as_bool() is .Some(flag) { return flag }
+    let .Some(flag) = custom.as_str_view() else { return false }
+    std.text.eq_ignore_ascii_case(flag, "true")
+}
+
 priv fn text(source: Option<view std.json.Value>) -> Option<str> {
     let .Some(value) = source else { return .None }
     if value.get_view("runs") is .Some(runs) && runs.is_array() {
         let joined = ""
         for i in 0..runs.len() {
             let .Some(run) = runs.at_view(i) else { continue }
-            if run.get_view("text") is .Some(label) && label.as_str_view() is .Some(part) {
+            if run.get_view("text") is .Some(label) {
+                if label.as_str_view() is .Some(part) {
+                    joined.push(part)
+                    continue
+                }
+                if label.is_bool() || label.is_number() {
+                    joined.push(label.encode())
+                    continue
+                }
+            }
+            let .Some(emoji) = run.get_view("emoji") else { continue }
+            if is_custom_emoji(emoji) { continue }
+            let .Some(id) = emoji.get_view("emojiId") else { continue }
+            if id.as_str_view() is .Some(part) {
                 joined.push(part)
-            } else if run.get_view("emoji") is .Some(emoji) {
-                if emoji.get_view("isCustomEmoji") is .Some(custom) && (custom.as_bool() ?? false) { continue }
-                if emoji.get_view("emojiId") is .Some(id) { joined.push(id.as_str() ?? "") }
+            } else if id.is_bool() || id.is_number() {
+                joined.push(id.encode())
             }
         }
         return .Some(joined)
     }
     for key in ["simpleText", "content"] {
-        if value.get_view(key) is .Some(label) && label.as_str() is .Some(part) { return .Some(part) }
+        let .Some(label) = value.get_view(key) else { continue }
+        if label.is_bool() || label.is_number() { return .Some(label.encode()) }
+        if label.as_str() is .Some(part) { return .Some(part) }
     }
     .None
 }
