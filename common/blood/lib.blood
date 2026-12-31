@@ -1,0 +1,44 @@
+namespace number_seek
+
+pub trait Player {
+    fn available(p: Self) -> bool;
+    fn duration_ms(mut p: Self) -> i64;
+    fn set_position_ms(mut p: Self, ms: i64);
+    fn seek_position_changed(mut p: Self, ms: i64);
+    fn show_time(mut p: Self, ms: i64);
+}
+
+pub fn handle_down<P: Player>(mut player: P, enabled: bool, key_code: i32) -> bool {
+    handle_with(mut player, enabled, key_code,
+        { p => p.available() }, { p => p.duration_ms() },
+        { p, ms => p.set_position_ms(ms) },
+        { p, ms => p.seek_position_changed(ms) },
+        { p, ms => p.show_time(ms) })
+}
+
+pub fn handle_with<P>(mut player: P, enabled: bool, key_code: i32,
+    available: P -> bool, duration_ms: (mut P) -> i64,
+    set_position_ms: (mut P, i64) -> (),
+    seek_position_changed: (mut P, i64) -> (),
+    show_time: (mut P, i64) -> ()) -> bool {
+    if !enabled || key_code < 7 || key_code > 16 || !available(player) || duration_ms(mut player) <= 0 {
+        return false
+    }
+    let fraction: f32 = (key_code - 7).to_f32() / 10.0
+    let ms = (duration_ms(mut player).to_f32() * fraction).to_i64()
+    set_position_ms(mut player, ms)
+    seek_position_changed(mut player, ms)
+    show_time(mut player, ms)
+    true
+}
+
+@derive(Copy)
+pub enum KeyAction {
+    Down
+    Up
+    Other
+}
+
+pub fn single_down(previous: KeyAction, current: KeyAction) -> bool {
+    previous is .Up && current is .Down
+}
