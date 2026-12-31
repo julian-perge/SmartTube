@@ -150,6 +150,16 @@ Within one family, use the first renderer present. If it has no title, move to t
 
 Compare the two selectors against the original converter and adapters offline. A previous signed-out search captured two shelves and 111 items. The comparison input omitted title sources, so all 113 titles still need a complete live comparison. Keep the original search path in place.
 
+## Plain WebVTT documents
+
+Pass a complete UTF-8 document to [decode_webvtt](../exoplayer-amzn-2.10.6/blood/vtt_decode.blood). A successful call returns a timeline. An empty timeline is a valid result. On `UnsupportedWebvtt`, keep the entire document for the original decoder.
+
+The reader accepts plain cues with optional identifiers, metadata and comments. It handles CR, LF and CRLF line endings. The original parser treats digits after the decimal point as a millisecond count, so `00:01.2` means 1,002 milliseconds. In the measured Android framework, two lines of plain text in one cue joined with a space. Two simultaneous normal cues joined with a line feed.
+
+The original decoder leaves one trailing space when a cue ends with a whitespace-only line after text. Preserve that space because the subtitle manager uses it to defer a display update.
+
+The offline reader limits each document to 1 MiB and 4,096 cues. Keep larger documents, cue settings, CSS, HTML, entities, unsupported malformed input and MP4 WebVTT on the original path. Removing the byte reader and its tests leaves the timeline available for already decoded cues.
+
 ## WebVTT timeline
 
 Build a [WebvttTimeline](../exoplayer-amzn-2.10.6/blood/webvtt.blood) from decoded text cues in input order. Use signed microseconds and the original unset dimension value, `std.f32.from_bits(1)`, for an absent line or position. Keep the original cues available to resolve positioned outputs by index.

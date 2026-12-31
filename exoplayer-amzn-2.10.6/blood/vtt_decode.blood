@@ -1,0 +1,174 @@
+namespace sidx
+
+priv const VTT_MAX_BYTES: u64 = 1_048_576
+priv const VTT_MAX_CUES: u64 = 4096
+
+@derive(Copy)
+pub struct UnsupportedWebvtt {}
+
+pub fn decode_webvtt(data: [u8]) -> WebvttTimeline fails { UnsupportedWebvtt } {
+    if data.len() > VTT_MAX_BYTES { fail UnsupportedWebvtt {} }
+    let document = std.text.from_utf8_slice(data) catch {
+        std.Malformed { .. } => { fail UnsupportedWebvtt {} }
+    }
+    decode_vtt_document(document) catch {
+        std.Overflow { .. } => { fail UnsupportedWebvtt {} }
+        _ => ?
+    }
+}
+
+priv fn read_vtt_line(document: str, mut at: u64) -> Option<str> {
+    let bytes: [u8] = document
+    if at == bytes.len() { return .None }
+    let end = std.bytes.find_byte2(bytes, at, bytes.len(), '\r', '\n')
+    let line = document[at..end]
+    at = end
+    if at < bytes.len() && bytes[at] == '\r' { at += 1 }
+    if at < bytes.len() && bytes[at] == '\n' { at += 1 }
+    .Some(if line.starts_with("\u{feff}") { line[3..line.len()].clone() } else { line.clone() })
+}
+
+priv fn vtt_words(line: str) -> Vec<str> {
+    let spaced = if line.contains("\u{b}") { line.replace("\u{b}", "\t") } else { line.clone() }
+    std.text.split_whitespace(spaced)
+}
+
+priv fn vtt_block_marker(line: str) -> bool {
+    let words = vtt_words(line)
+    if words.is_empty() { return false }
+    let name = std.text.ascii_lower_str(words[0])
+    name == "style" || name == "region" || name.starts_with("region:")
+        || name.starts_with("style:") || name.starts_with("::cue")
+}
+
+priv fn vtt_timing_line(line: str) -> Option<Vec<str>> fails { UnsupportedWebvtt } {
+    if !line.contains("-->") { return .None }
+    let first = line.byte(0)
+    if std.text.is_ascii_space(first) || first == 11 { return .None }
+    let words = vtt_words(line)
+    if words.len() < 3 || words[1] != "-->" { return .None }
+    if words.len() != 3 { fail UnsupportedWebvtt {} }
+    .Some(words)
+}
+
+priv fn vtt_timestamp(token: str) -> i64 fails { UnsupportedWebvtt, std.Malformed, std.Overflow } {
+    let bytes: [u8] = token
+    for b in bytes {
+        if !std.text.is_ascii_alnum(b) && b != ':' && b != '.' && b != '+' && b != '-' {
+            fail UnsupportedWebvtt {}
+        }
+    }
+    let parts: Option<std.text.Pair> = try std.text.split_once(token, ".")
+    let whole = if parts is .Some(pair) { pair.before.clone() } else { token.clone() }
+    let seconds: i64 = 0
+    for component in whole.split(":") {
+        seconds = seconds.checked_mul(60)?.checked_add(std.num.parse_i64(component)?)?
+    }
+    let fraction: i64 = if parts is .Some(pair) { std.num.parse_i64(pair.after)? } else { 0 }
+    seconds.checked_mul(1000)?.checked_add(fraction)?.checked_mul(1000)?
+}
+
+priv fn vtt_compact_header(line: str) -> bool fails { UnsupportedWebvtt, std.Overflow } {
+    let parts: Option<std.text.Pair> = try std.text.split_once(line, "-->")
+    let .Some(pair) = parts else { return false }
+    vtt_timestamp(pair.before) catch {
+        std.Malformed { .. } => { return false }
+        _ => ?
+    }
+    vtt_timestamp(pair.after) catch {
+        std.Malformed { .. } => { return false }
+        _ => ?
+    }
+    true
+}
+
+priv fn vtt_plain_line(line: str) -> str fails { UnsupportedWebvtt } {
+    let trimmed = std.text.trim_bytes(line, { byte => byte <= 32 })
+    if trimmed.contains("<") || trimmed.contains("&") || trimmed.contains("-->") {
+        fail UnsupportedWebvtt {}
+    }
+    for char in trimmed.chars() {
+        let cp: u32 = char
+        if (cp < 32 && cp != 9) || (cp >= 127 && cp <= 159) {
+            fail UnsupportedWebvtt {}
+        }
+    }
+    trimmed
+}
+
+priv fn vtt_payload(document: str, mut at: u64) -> str fails { UnsupportedWebvtt } {
+    let text = std.bytes.Bytes.new()
+    while read_vtt_line(document, mut at) is .Some(line) {
+        if line.is_empty() { break }
+        let trimmed = vtt_plain_line(line)?
+        if text.is_empty() && trimmed.starts_with("\u{feff}") { fail UnsupportedWebvtt {} }
+        if !text.is_empty() && text.view_of()[text.len() - 1] != ' ' {
+            text.push_byte(' ')
+        }
+        let space = false
+        let bytes: [u8] = trimmed
+        for byte in bytes {
+            if byte != ' ' || !space { text.push_byte(byte) }
+            space = byte == ' '
+        }
+    }
+    text.to_str() catch { std.Malformed { .. } => { fail UnsupportedWebvtt {} } }
+}
+
+priv fn decode_vtt_document(document: str) -> WebvttTimeline fails { UnsupportedWebvtt, std.Overflow } {
+    let at: u64 = 0
+    let .Some(header) = read_vtt_line(document, mut at) else { fail UnsupportedWebvtt {} }
+    if !header.starts_with("WEBVTT") { fail UnsupportedWebvtt {} }
+    while read_vtt_line(document, mut at) is .Some(line) {
+        if line.is_empty() { break }
+        if vtt_block_marker(line) { fail UnsupportedWebvtt {} }
+    }
+    let cues = Vec.new<WebvttCue>()
+    let recovering = false
+    while read_vtt_line(document, mut at) is .Some(first) {
+        if first.starts_with("NOTE") {
+            while read_vtt_line(document, mut at) is .Some(line) {
+                if line.is_empty() { break }
+            }
+            recovering = false
+            continue
+        }
+        if vtt_block_marker(first) { fail UnsupportedWebvtt {} }
+        let timing = vtt_timing_line(first)?
+        if timing.is_none() {
+            let compact = vtt_compact_header(first)?
+            if !compact { vtt_plain_line(first)? }
+            let .Some(second) = read_vtt_line(document, mut at) else {
+                if first.is_empty() { break }
+                fail UnsupportedWebvtt {}
+            }
+            if vtt_block_marker(second) || second.starts_with("NOTE") { fail UnsupportedWebvtt {} }
+            timing = vtt_timing_line(second)?
+            if timing.is_none() {
+                vtt_plain_line(second)?
+                if !recovering && !compact && !(first.is_empty() && second.is_empty()) {
+                    fail UnsupportedWebvtt {}
+                }
+                recovering = recovering && !first.is_empty() && !second.is_empty()
+                continue
+            }
+            if compact { fail UnsupportedWebvtt {} }
+        }
+        let .Some(words) = timing else { fail UnsupportedWebvtt {} }
+        let start_us = vtt_timestamp(words[0]) catch {
+            std.Malformed { .. } => { recovering = true; continue }
+            _ => ?
+        }
+        let end_us = vtt_timestamp(words[2]) catch {
+            std.Malformed { .. } => { recovering = true; continue }
+            _ => ?
+        }
+        if cues.len() == VTT_MAX_CUES { fail UnsupportedWebvtt {} }
+        let text = vtt_payload(document, mut at)?
+        let unset = std.f32.from_bits(1)
+        cues.push(WebvttCue { start_us, end_us, text, line: unset, position: unset })
+        recovering = false
+    }
+    if recovering { fail UnsupportedWebvtt {} }
+    WebvttTimeline.new(cues)?
+}

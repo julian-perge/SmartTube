@@ -1,0 +1,160 @@
+namespace sidx
+
+priv const VTT_HEADER: str = "WEBVTT\n\n"
+
+priv fn check_decoded_vtt(input: str, events: [i64], queries: [(i64, i64, Option<str>)])
+    fails { UnsupportedWebvtt, InvalidWebvttEventIndex } {
+    let timeline = decode_webvtt(input)?
+    assert timeline.event_count() == events.len()
+    for i in 0..events.len() {
+        assert timeline.event_time(i.to_i64())? == events[i]
+    }
+    for (time, index, expected) in queries {
+        assert timeline.next_event_index(time) == index
+        let active = timeline.cues_at(time)
+        if expected is .Some(text) {
+            assert active.len() == 1
+            match active[0] {
+                .Normal(actual) => { assert actual == text }
+                .Positioned(_) => { assert false }
+            }
+        } else {
+            assert active.is_empty()
+        }
+    }
+}
+
+priv fn require_vtt_fallback(input: [u8]) {
+    let result: Option<WebvttTimeline> = try decode_webvtt(input)
+    assert result.is_none()
+}
+
+test "plain WebVTT strips line BOMs and normalizes payload whitespace" {
+    check_decoded_vtt("\u{feff}WEBVTT title\r\nKind: captions\r\nLanguage: en\r\n\r\nNOTE skip\r\n0 --> 9\r\nN\r\n\r\n id \r\n00:01.000 --> 00:02.000\r\n\u{feff}  Hi   there \t\r\n   \r\n\t café\tX   \r\n\r\n",
+        [1000000, 2000000], [(999999, 0, .None), (1000000, 1, .Some("Hi there café\tX")),
+            (1999999, 1, .Some("Hi there café\tX")), (2000000, -1, .None)])?
+    check_decoded_vtt("WEBVTT\r\r00:00.000 --> 00:01.000\rA\rB", [0, 1000000],
+        [(0, 1, .Some("A B")), (1000000, -1, .None)])?
+    check_decoded_vtt("WEBVTT\r\n\r0 --> 1\n\u{feff}D\u{feff}E", [0, 1000000],
+        [(0, 1, .Some("D\u{feff}E"))])?
+    check_decoded_vtt("${VTT_HEADER}0 --> 1\n\n1 --> 2\n   \n\n2 --> 3\nX\n\n\n3 --> 4\nY\n",
+        [0, 1000000, 1000000, 2000000, 2000000, 3000000, 3000000, 4000000],
+        [(0, 1, .Some("")), (1000000, 3, .Some("")), (2000000, 5, .Some("X")),
+            (3000000, 7, .Some("Y")), (4000000, -1, .None)])?
+}
+
+test "plain WebVTT preserves one trailing space for a space-only line at EOF" {
+    check_decoded_vtt("${VTT_HEADER}0 --> 1\nA\n   ", [0, 1000000], [(0, 1, .Some("A "))])?
+}
+
+test "plain WebVTT preserves one trailing space for a tab-only line" {
+    check_decoded_vtt("WEBVTT\r\r0 --> 1\rA\r\t\r", [0, 1000000], [(0, 1, .Some("A "))])?
+}
+
+test "plain WebVTT collapses two trailing whitespace-only lines before a cue separator" {
+    check_decoded_vtt("${VTT_HEADER}0 --> 1\r\nA\r\n \r\n  \r\n\r\n1 --> 2\r\nB",
+        [0, 1000000, 1000000, 2000000], [(0, 1, .Some("A ")), (1000000, 3, .Some("B"))])?
+}
+
+test "plain WebVTT preserves leading and interior normalization and Unicode whitespace" {
+    check_decoded_vtt("${VTT_HEADER}0 --> 1\n \t\n A   B\tC \n  \n\t\n\u{a0}\n\n1 --> 2\n \t\n  ",
+        [0, 1000000, 1000000, 2000000],
+        [(0, 1, .Some("A B\tC \u{a0}")), (1000000, 3, .Some(""))])?
+}
+
+test "plain WebVTT uses prefix headers, prefix comments and real blank separators" {
+    check_decoded_vtt("WEBVTTx\n\n0 --> 1\nY", [0, 1000000], [(0, 1, .Some("Y"))])?
+    check_decoded_vtt("WEBVTT\n0 --> 1\nA\n\n1 --> 2\nB", [1000000, 2000000],
+        [(0, 0, .None), (1000000, 1, .Some("B"))])?
+    check_decoded_vtt("${VTT_HEADER}NOTEbook\n0 --> 1\nA\n\n1 --> 2\nB", [1000000, 2000000],
+        [(0, 0, .None), (1000000, 1, .Some("B"))])?
+    check_decoded_vtt("WEBVTT\n \n0 --> 1\nX\n\n2 --> 3\nY", [2000000, 3000000],
+        [(0, 0, .None), (2000000, 1, .Some("Y"))])?
+    check_decoded_vtt(VTT_HEADER, [], [(0, -1, .None)])?
+}
+
+test "plain WebVTT line reader matches byte offsets with embedded and leading BOMs" {
+    let input = "\u{feff}A\r\n\u{feff}B\rC\n\nD\u{feff}E"
+    let at: u64 = 0
+    let lines: Vec<(str, u64)> = [("A", 6), ("B", 11), ("C", 13), ("", 14), ("D\u{feff}E", 19)]
+    for (expected, offset) in lines {
+        assert read_vtt_line(input, mut at) == .Some(expected.clone())
+        assert at == offset
+    }
+    assert read_vtt_line(input, mut at).is_none()
+    assert at == 19
+}
+
+test "plain WebVTT parses signed base sixty and integral millisecond fractions" {
+    check_decoded_vtt("${VTT_HEADER}00:01.2 --> 00:01.34\nF\n\n01:02:03.004 --> 01:02:03.1234\nG",
+        [1002000, 1034000, 3723004000, 3724234000],
+        [(1001999, 0, .None), (1002000, 1, .Some("F")), (1034000, 2, .None),
+            (3723004000, 3, .Some("G")), (3724234000, -1, .None)])?
+    check_decoded_vtt("${VTT_HEADER}1:60 --> 121\nM\n\n1. --> 4\nZ\n\n-1 --> 0\nN",
+        [-1000000, 0, 120000000, 121000000],
+        [(-1000000, 1, .Some("N")), (0, 2, .None), (120000000, 3, .Some("M")),
+            (121000000, -1, .None)])?
+    check_decoded_vtt("${VTT_HEADER}0:00:00:01\t-->\u{b}+2 \t\nZ", [1000000, 2000000],
+        [(1000000, 1, .Some("Z"))])?
+    check_decoded_vtt("${VTT_HEADER}1.2.3 --> 2\nX\n\n1::2 --> 3\nY\n\n3 --> 4\nZ",
+        [3000000, 4000000], [(3000000, 1, .Some("Z"))])?
+}
+
+test "plain WebVTT recovers at the original reader's line positions" {
+    check_decoded_vtt("${VTT_HEADER}bad --> 1\nX\n\n2 --> 3\nY", [2000000, 3000000],
+        [(0, 0, .None), (2000000, 1, .Some("Y"))])?
+    check_decoded_vtt("${VTT_HEADER}0 --> bad\n2 --> 3\nY\n\n4-->5\nZ\n\n6 --> 7\nQ",
+        [2000000, 3000000, 6000000, 7000000],
+        [(0, 0, .None), (2000000, 1, .Some("Y")), (4000000, 2, .None), (6000000, 3, .Some("Q"))])?
+    check_decoded_vtt("${VTT_HEADER}bad --> 1\nX\n\nid\n2 --> 3\nY", [2000000, 3000000],
+        [(0, 0, .None), (2000000, 1, .Some("Y"))])?
+    check_decoded_vtt("${VTT_HEADER}bad --> 1\nX\nY\n\nid\n2 --> 3\nZ\n\n4 --> 5\nW",
+        [2000000, 3000000, 4000000, 5000000], [(2000000, 1, .Some("Z")), (4000000, 3, .Some("W"))])?
+}
+
+test "plain WebVTT exposes original event order, activity and duration cap" {
+    check_decoded_vtt("${VTT_HEADER}2 --> 4\nB\n\n1 --> 15\nA\n\n2 --> 3\nC\n\n4 --> 5\nD",
+        [1000000, 2000000, 2000000, 3000000, 4000000, 4000000, 5000000, 11000000],
+        [(999999, 0, .None), (1000000, 1, .Some("A")), (2000000, 3, .Some("B\nA\nC")),
+            (3000000, 4, .Some("B\nA")), (4000000, 6, .Some("A\nD")), (5000000, 7, .Some("A")),
+            (10999999, 7, .Some("A")), (11000000, -1, .None), (15000000, -1, .None)])?
+    check_decoded_vtt("${VTT_HEADER}00:00.000 --> 00:10.000\nA\n\n00:10.000 --> 00:20.001\nB",
+        [0, 10000000, 10000000, 20000000], [(9999999, 1, .Some("A")), (10000000, 3, .Some("B")),
+            (19999999, 3, .Some("B")), (20000000, -1, .None), (20001000, -1, .None)])?
+    check_decoded_vtt("${VTT_HEADER}2 --> 1\nR\n\n3 --> 3\nE", [1000000, 2000000, 3000000, 3000000],
+        [(1000000, 1, .None), (2000000, 2, .None), (3000000, -1, .None)])?
+}
+
+test "plain WebVTT returns whole document fallback for unsupported input" {
+    for input in ["", " WEBVTT\n\n0 --> 1\nA", "webvtt\n\n", "WEBVTT\nRegion: id=r\n\n",
+        "${VTT_HEADER}0 --> 2\nA\n\n0 --> 1 position:25%\nP", "${VTT_HEADER}0 --> 1\nA\n\nSTYLE\n\n",
+        "${VTT_HEADER}STYLE\n::cue { color: red }\n\n0 --> 1\nA", "${VTT_HEADER}REGION\nid:r\n\n",
+        "${VTT_HEADER}0 --> 1 align:start\nA", "${VTT_HEADER}0 --> 1 opaque\nA",
+        "${VTT_HEADER}0 --> 1\nA\n\n1 --> 2\n<i>B</i>", "${VTT_HEADER}0 --> 1\n&amp;",
+        "${VTT_HEADER}0 --> 1\nA\n2 --> 3\nB", "${VTT_HEADER}A\nB\n2 --> 3\nC",
+        "${VTT_HEADER}0 --> 9223372036854775808\nA", "${VTT_HEADER}0 --> 9223372036855\nA",
+        "${VTT_HEADER}-9223372036854 --> 9223372036854\nA", "${VTT_HEADER}0 --> １\nA",
+        "${VTT_HEADER}0 --> 1\nA\n\nbad --> 2\norphan", "${VTT_HEADER}0 --> 1\n\u{feff}\u{feff}A"] {
+        require_vtt_fallback(input)
+    }
+    require_vtt_fallback([0, 0, 0, 8, 'v', 't', 't', 'c'])
+    let bad_utf8 = std.bytes.of_str("${VTT_HEADER}0 --> 1\nA")
+    bad_utf8.push(255)
+    require_vtt_fallback(bad_utf8)
+}
+
+test "plain WebVTT enforces document and cue limits without partial output" {
+    let bytes = std.bytes.of_str("WEBVTT\n\nNOTE ")
+    let padding = Vec.filled<u8>(1_048_576 - bytes.len(), 'x')
+    bytes.append_move(move padding)
+    assert decode_webvtt(bytes)?.event_count() == 0
+    bytes.push('x')
+    require_vtt_fallback(bytes)
+
+    let cues = std.bytes.Bytes.new()
+    cues.push_str(VTT_HEADER)
+    for _ in 0..4096 { cues.push_str("0 --> 1\n\n") }
+    assert decode_webvtt(cues.view_of())?.event_count() == 8192
+    cues.push_str("0 --> 1\n\n")
+    require_vtt_fallback(cues.view_of())
+}
