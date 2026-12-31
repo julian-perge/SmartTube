@@ -5,6 +5,13 @@ priv fn field(parent: Option<view std.json.Value>, key: str) -> Option<view std.
     value.get_view(key)
 }
 
+priv fn is_custom_emoji(emoji: std.json.Value) -> bool {
+    let .Some(custom) = emoji.get_view("isCustomEmoji") else { return false }
+    if custom.as_bool() is .Some(flag) { return flag }
+    let .Some(flag) = custom.as_str_view() else { return false }
+    std.text.eq_ignore_ascii_case(flag, "true")
+}
+
 priv fn text(source: Option<view std.json.Value>) -> Option<str> {
     let .Some(value) = source else { return .None }
     if value.get_view("runs") is .Some(runs) && runs.is_array() {
@@ -21,11 +28,13 @@ priv fn text(source: Option<view std.json.Value>) -> Option<str> {
                     continue
                 }
             }
-            if run.get_view("emoji") is .Some(emoji) {
-                if emoji.get_view("isCustomEmoji") is .Some(custom) && (custom.as_bool() ?? false) { continue }
-                if emoji.get_view("emojiId") is .Some(id) {
-                    if id.is_bool() || id.is_number() { joined.push(id.encode()) } else { joined.push(id.as_str() ?? "") }
-                }
+            let .Some(emoji) = run.get_view("emoji") else { continue }
+            if is_custom_emoji(emoji) { continue }
+            let .Some(id) = emoji.get_view("emojiId") else { continue }
+            if id.as_str_view() is .Some(part) {
+                joined.push(part)
+            } else if id.is_bool() || id.is_number() {
+                joined.push(id.encode())
             }
         }
         return .Some(joined)

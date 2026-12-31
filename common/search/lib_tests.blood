@@ -71,6 +71,28 @@ test "scalar emoji IDs contribute only for non-custom emoji without run text" {
     assert shelf_title(shelf) == .Some("true42")
 }
 
+test "custom emoji flags follow Gson Boolean parsing in shelf and item titles" {
+    for (emoji, expected) in [
+        ("{\"emojiId\":1e+02,\"isCustomEmoji\":\"TrUe\"}", "tail"),
+        ("{\"emojiId\":\"🌱\",\"isCustomEmoji\":\"true\"}", "tail"),
+        ("{\"emojiId\":true,\"isCustomEmoji\":\"TRUE\"}", "tail"),
+        ("{\"emojiId\":-0,\"isCustomEmoji\":\" true \"}", "-0tail"),
+        ("{\"emojiId\":1.0,\"isCustomEmoji\":false}", "1.0tail"),
+        ("{\"emojiId\":\"🌱\",\"isCustomEmoji\":\"FaLsE\"}", "🌱tail"),
+        ("{\"emojiId\":true,\"isCustomEmoji\":null}", "truetail"),
+        ("{\"emojiId\":1e+02}", "1e+02tail")
+    ] {
+        let title = """
+        {"runs":[{"emoji":$emoji},{"text":"tail"}]}
+        """
+        let entry = std.json.Value.parse("""
+        {"title":$title,"videoRenderer":{"title":$title}}
+        """)?
+        assert (shelf_title(entry) ?? "") == expected
+        assert (item_title(entry) ?? "") == expected
+    }
+}
+
 test "the first video renderer owns both title and headline" {
     let item = std.json.Value.parse("""
     {"gridVideoRenderer":{"title":null,"headline":{"content":"headline"}},

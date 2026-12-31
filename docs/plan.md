@@ -112,6 +112,8 @@ Only an unchanged speed edit without a channel returns `Silent`. A named edit re
 
 For inputs the original Gson converter accepts, read `simpleText`, `content`, run `text` and `emojiId` as strings. Keep the original spelling of numbers such as `-0` and `1e+02`. Render booleans as `true` or `false`. A present empty string still wins over the next source.
 
+Run text takes precedence over emoji. When a run has no text, suppress the emoji if `isCustomEmoji` is true or a string equal to `true` ignoring case. Keep whitespace significant. For example, `"TrUe"` suppresses the ID and `" true "` keeps it.
+
 The selectors receive parsed values. They cannot report a rejected response. Compare object and array values in string fields and numbers beyond the original converter's limits at the response boundary before replacing the converter.
 
 Choose the [item type](../common/search/lib.blood) independently of the title. A channel takes precedence over a playlist or radio, followed by video, TV music and the tile's declared type. A channel renderer without text can supply the type while a video supplies the title. Keep an unsupported type as `Undefined`. Its original code is -1.
