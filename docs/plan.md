@@ -156,6 +156,8 @@ Pass a complete UTF-8 document to [decode_webvtt](../exoplayer-amzn-2.10.6/blood
 
 The reader accepts plain cues with optional identifiers, metadata and comments. It handles CR, LF and CRLF line endings. The original parser treats digits after the decimal point as a millisecond count, so `00:01.2` means 1,002 milliseconds. In the measured Android framework, two lines of plain text in one cue joined with a space. Two simultaneous normal cues joined with a line feed.
 
+The original decoder leaves one trailing space when a cue ends with a whitespace-only line after text. Preserve that space because the subtitle manager uses it to defer a display update.
+
 The offline reader limits each document to 1 MiB and 4,096 cues. Keep larger documents, cue settings, CSS, HTML, entities, unsupported malformed input and MP4 WebVTT on the original path. Removing the byte reader and its tests leaves the timeline available for already decoded cues.
 
 ## WebVTT timeline

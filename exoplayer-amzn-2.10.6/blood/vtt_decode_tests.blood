@@ -43,6 +43,25 @@ test "plain WebVTT strips line BOMs and normalizes payload whitespace" {
             (3000000, 7, .Some("Y")), (4000000, -1, .None)])?
 }
 
+test "plain WebVTT preserves one trailing space for a space-only line at EOF" {
+    check_decoded_vtt("${VTT_HEADER}0 --> 1\nA\n   ", [0, 1000000], [(0, 1, .Some("A "))])?
+}
+
+test "plain WebVTT preserves one trailing space for a tab-only line" {
+    check_decoded_vtt("WEBVTT\r\r0 --> 1\rA\r\t\r", [0, 1000000], [(0, 1, .Some("A "))])?
+}
+
+test "plain WebVTT collapses two trailing whitespace-only lines before a cue separator" {
+    check_decoded_vtt("${VTT_HEADER}0 --> 1\r\nA\r\n \r\n  \r\n\r\n1 --> 2\r\nB",
+        [0, 1000000, 1000000, 2000000], [(0, 1, .Some("A ")), (1000000, 3, .Some("B"))])?
+}
+
+test "plain WebVTT preserves leading and interior normalization and Unicode whitespace" {
+    check_decoded_vtt("${VTT_HEADER}0 --> 1\n \t\n A   B\tC \n  \n\t\n\u{a0}\n\n1 --> 2\n \t\n  ",
+        [0, 1000000, 1000000, 2000000],
+        [(0, 1, .Some("A B\tC \u{a0}")), (1000000, 3, .Some(""))])?
+}
+
 test "plain WebVTT uses prefix headers, prefix comments and real blank separators" {
     check_decoded_vtt("WEBVTTx\n\n0 --> 1\nY", [0, 1000000], [(0, 1, .Some("Y"))])?
     check_decoded_vtt("WEBVTT\n0 --> 1\nA\n\n1 --> 2\nB", [1000000, 2000000],

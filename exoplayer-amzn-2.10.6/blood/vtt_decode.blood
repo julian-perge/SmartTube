@@ -101,9 +101,10 @@ priv fn vtt_payload(document: str, mut at: u64) -> str fails { UnsupportedWebvtt
     while read_vtt_line(document, mut at) is .Some(line) {
         if line.is_empty() { break }
         let trimmed = vtt_plain_line(line)?
-        if trimmed.is_empty() { continue }
         if text.is_empty() && trimmed.starts_with("\u{feff}") { fail UnsupportedWebvtt {} }
-        if !text.is_empty() { text.push_byte(' ') }
+        if !text.is_empty() && text.view_of()[text.len() - 1] != ' ' {
+            text.push_byte(' ')
+        }
         let space = false
         let bytes: [u8] = trimmed
         for byte in bytes {
