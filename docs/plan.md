@@ -61,7 +61,7 @@ Use the existing number-key seek case first. With number-key seeking enabled on 
 
 1. Use the [Blood verifier](../tools/reference/) to [check all 24 APKs](#check-all-24-apks). Removing the matrix step and switching back to the four-file command preserves the original F-Droid check. The [existing push build](../.github/workflows/CI.yml) stays separate.
 2. Run the [Blood TV driver](../tools/tv/) with the [verification skill](../.agents/skills/verify-smarttube/SKILL.md). Require the installed digest and TV profile before sending keys. Compare launch, foreground, focus, frame and memory records. Replay the same focus dump twice to prove that stale focus fails. Keep raw captures outside Git. The driver can be removed without touching the app.
-3. Compare the installed players on the same silent H.264 clip. Keep an instrumented original separate from the unmodified package. Capture the measured duration, key consumption, requested seek, playback position and subsequent frames. Remove the test fixture without changing how ordinary links resolve.
+3. Build the [standalone ARM64 player](../tools/player/) and compare the installed players on the same silent H.264 clip. Keep an instrumented original separate from the unmodified package. Capture the measured duration, key consumption, requested seek, playback position and subsequent frames. Removing the diagnostic and its CI step leaves SmartTube's links and player untouched.
 4. Run `blood test` in [common/blood](../common/blood/) to check the first playback decision. The package has no production callers. Removing it and its workflow step leaves the original handler intact.
 
 ## Number keys

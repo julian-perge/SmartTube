@@ -57,6 +57,33 @@ jobs:
       - name: Prepare the Android SDK
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;30.0.3" "build-tools;34.0.0"'
 
+      - name: Build the standalone ARM64 player
+        env:
+          BLOOD_NO_VERDICT_CACHE: '1'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
+          stage=$(mktemp -d "$RUNNER_TEMP/player.XXXXXXXX")
+          mkdir "$stage/common"
+          cp -R common/blood "$stage/common/"
+          cp -R tools/player/app tools/player/workspace.blood tools/player/package.lock tools/player/AndroidManifest.xml "$stage/"
+          cd "$stage"
+          git clone --depth 1 --branch v0.0.28 --no-checkout https://github.com/anomalyco/blood.git blood-src
+          test "$(git -C blood-src rev-parse HEAD)" = c3b7430d145ebedb7248e0b92a86780d14c8c211
+          git -C blood-src archive HEAD pkg/ui/android/host pkg/ui/android/AndroidApp.h pkg/ui/ui_host_abi.h \
+            pkg/ui/ui_host_abi_gen.h pkg/ui/ui_clips.h pkg/ui/ui_icons.h pkg/ui/ui_ime.h pkg/ui/mac/ui_types.h \
+            | tar -xf - --strip-components 2 -C app
+          git -C app apply native_activity.c.diff
+          blood pkg fetch
+          cmp package.lock "$GITHUB_WORKSPACE/tools/player/package.lock"
+          blood --frozen check
+          blood --frozen lint
+          blood --frozen test --engine vm
+          blood --frozen build tvprobe.main --emit cdylib --target android-arm64 -o libapp.so
+          readelf --dyn-syms --wide libapp.so | grep -E ' FUNC +GLOBAL +DEFAULT +[0-9]+ +ANativeActivity_onCreate$'
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" link -I "$ANDROID_HOME/platforms/android-34/android.jar" \
+            --manifest AndroidManifest.xml -o manifest.apk
+
       - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654
         with:
           distribution: temurin
