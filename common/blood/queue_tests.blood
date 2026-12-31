@@ -1,0 +1,55 @@
+namespace number_seek
+
+test "selection distinguishes missing name from null account" {
+    assert player_key(true, .None) == "video_player_data"
+    assert player_key(true, .Some("")) == "video_player_data"
+    assert player_key(false, .Some("Beta")) == "video_player_data"
+    assert player_key(true, .Some(selected_name(.None))) == "anonymous_video_player_data"
+    assert selected_name(.Some("A  One")) == selected_name(.Some("A__One"))
+    assert selected_name(.Some("  ")) == "__"
+}
+
+test "a same-value setter moves the deadline and delivery is single use" {
+    let q = restored("one", .Some(""))
+    assert q.enabled
+    edit(mut q, 0, true)
+    edit(mut q, 9999, true)
+    assert dispatch(mut q, 10000).is_none()
+    assert dispatch(mut q, 19998).is_none()
+    let .Some(request) = dispatch(mut q, 19999) else { assert false; return }
+    assert request.enabled && request.key == "one"
+    assert dispatch(mut q, 19999).is_none()
+}
+
+test "a reload cancels even a due callback on the same key" {
+    let q = restored("one", .None)
+    edit(mut q, 0, false)
+    persist_now(mut q, 1)
+    assert q.due == .Some(1)
+    q = restored("one", .None)
+    assert q.enabled && dispatch(mut q, 1).is_none()
+}
+
+test "immediate posts coalesce and subsequent edits replace them" {
+    let raw = std.text.repeat("%OB%", 43)
+    let q = restored("one", .Some("${raw}false"))
+    assert !q.enabled
+    persist_now(mut q, 5)
+    persist_now(mut q, 5)
+    assert dispatch(mut q, 5).is_some()
+    assert dispatch(mut q, 5).is_none()
+    persist_now(mut q, 6)
+    edit(mut q, 6, true)
+    assert dispatch(mut q, 6).is_none()
+    assert dispatch(mut q, 10006).is_some()
+}
+
+test "persist now stays pending until a drain at the same uptime" {
+    let q = restored("one", .None)
+    edit(mut q, 9, false)
+    persist_now(mut q, 9)
+    assert q.due == .Some(9)
+    let .Some(request) = dispatch(mut q, 9) else { assert false; return }
+    assert request.key == "one" && !request.enabled
+    assert q.due.is_none()
+}

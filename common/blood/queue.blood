@@ -1,0 +1,45 @@
+namespace number_seek
+
+pub fn selected_name(name: Option<str>) -> str {
+    let .Some(value) = name else { return "anonymous" }
+    value.replace(" ", "_")
+}
+
+pub fn player_key(multi: bool, stored: Option<str>) -> str {
+    let base = "video_player_data"
+    if multi && stored is .Some(name) && !name.is_empty() { return "${name}_$base" }
+    base
+}
+
+pub struct SaveQueue {
+    key: str,
+    enabled: bool,
+    due: Option<u64>,
+}
+
+pub fn restored(key: str, record: Option<str>) -> SaveQueue {
+    let enabled = if record is .Some(data) { enabled_from_player_data(data) } else { true }
+    SaveQueue { key: key.clone(), enabled, due: .None }
+}
+
+pub fn edit(mut q: SaveQueue, now_ms: u64, enabled: bool) {
+    q.enabled = enabled
+    q.due = .Some(std.u64.saturating_add(now_ms, 10000))
+}
+
+pub fn persist_now(mut q: SaveQueue, now_ms: u64) {
+    q.due = .Some(now_ms)
+}
+
+pub struct SaveRequest {
+    key: str,
+    enabled: bool,
+}
+
+pub fn dispatch(mut q: SaveQueue, now_ms: u64) -> Option<SaveRequest> {
+    if q.due is .Some(deadline) && deadline <= now_ms {
+        q.due = .None
+        return .Some(SaveRequest { key: q.key.clone(), enabled: q.enabled })
+    }
+    .None
+}
