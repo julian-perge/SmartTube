@@ -1,0 +1,125 @@
+namespace number_seek
+
+priv const ACTION_MULTIPLE: i32 = 2
+priv const KEYCODE_UNKNOWN: i32 = 0
+priv const KEYCODE_DPAD_CENTER: i32 = 23
+priv const KEYCODE_VOLUME_DOWN: i32 = 25
+
+priv fn remote_event(code: i32, action: i32, repeats: i32) -> RemoteKeyEvent {
+    RemoteKeyEvent {
+        down_time: 6000000001, event_time: 6000000037, action, key_code: code,
+        repeat_count: repeats, meta_state: 4097, device_id: -1, scan_code: 108,
+        flags: 136, source: 769
+    }
+}
+
+test "remote remapping copies all event fields and is fresh even for the same code" {
+    let translator = RemoteKeyTranslator.new()
+    let context = RemoteKeyContext { playing: false, overlay_shown: true, dialog_shown: true }
+    let binding = RemoteKeyBinding { has_callback: false, replacement: .Some(KEYCODE_UNKNOWN) }
+    let down = remote_event(KEYCODE_DEL, ACTION_DOWN, 4)
+    assert translator.translate(down, binding, context, context) ==
+        .Replacement(remote_event(KEYCODE_UNKNOWN, ACTION_DOWN, 4))
+    let multiple = remote_event(KEYCODE_UNKNOWN, ACTION_MULTIPLE, 9)
+    let unmapped = RemoteKeyBinding { has_callback: false, replacement: .None }
+    assert translator.translate(multiple, unmapped, context, context) == .Original
+    assert translator.translate(multiple, binding, context, context) == .Replacement(multiple)
+    let unknown_action = remote_event(KEYCODE_UNKNOWN, 31, 3)
+    assert translator.translate(unknown_action, binding, context, context) == .Replacement(unknown_action)
+    let up = remote_event(KEYCODE_UNKNOWN, ACTION_UP, 0)
+    assert translator.translate(up, binding, context, context) == .Replacement(up)
+}
+
+test "remote callback and replacement collisions consume with invocation only on down" {
+    let translator = RemoteKeyTranslator.new()
+    let context = RemoteKeyContext { playing: true, overlay_shown: false, dialog_shown: false }
+    let binding = RemoteKeyBinding { has_callback: true, replacement: .Some(KEYCODE_0) }
+    let up = remote_event(KEYCODE_DPAD_LEFT, ACTION_UP, 0)
+    assert translator.translate(up, binding, context, context) == .Original
+    for repeats in [0i32, 1, 5] {
+        let down = remote_event(KEYCODE_DPAD_LEFT, ACTION_DOWN, repeats)
+        assert translator.translate(down, binding, context, context) == .ConsumedWithCallback
+    }
+    let multiple = remote_event(KEYCODE_DPAD_LEFT, ACTION_MULTIPLE, 5)
+    assert translator.translate(multiple, binding, context, context) == .Consumed
+    assert translator.translate(up, binding, context, context) == .Consumed
+    let callback_only = RemoteKeyBinding { has_callback: true, replacement: .None }
+    let center = remote_event(KEYCODE_DPAD_CENTER, ACTION_DOWN, 0)
+    assert translator.translate(center, callback_only, context, context) == .ConsumedWithCallback
+}
+
+test "remote check is shared across keys and an overlay-blocked repeat clears it" {
+    let translator = RemoteKeyTranslator.new()
+    let overlay = RemoteKeyContext { playing: true, overlay_shown: true, dialog_shown: false }
+    let remap = RemoteKeyBinding { has_callback: false, replacement: .Some(KEYCODE_0) }
+    let collision = RemoteKeyBinding { has_callback: true, replacement: .Some(KEYCODE_0) }
+    let unmapped = RemoteKeyBinding { has_callback: false, replacement: .None }
+    let release = remote_event(KEYCODE_DPAD_UP, ACTION_UP, 0)
+    assert translator.translate(release, remap, overlay, overlay) == .Original
+    assert translator.translate(remote_event(KEYCODE_DEL, ACTION_DOWN, 0), remap, overlay, overlay) ==
+        .Replacement(remote_event(KEYCODE_0, ACTION_DOWN, 0))
+    assert translator.translate(remote_event(KEYCODE_DPAD_RIGHT, ACTION_DOWN, 2), unmapped, overlay, overlay) ==
+        .Original
+    assert translator.translate(release, remap, overlay, overlay) ==
+        .Replacement(remote_event(KEYCODE_0, ACTION_UP, 0))
+    assert translator.translate(remote_event(KEYCODE_DPAD_DOWN, ACTION_DOWN, 2), collision, overlay, overlay) ==
+        .Original
+    assert translator.translate(remote_event(KEYCODE_UNKNOWN, ACTION_DOWN, 0), unmapped, overlay, overlay) ==
+        .Original
+    assert translator.translate(release, remap, overlay, overlay) == .Original
+}
+
+test "remote directions require playback with both overlay and dialog hidden" {
+    let translator = RemoteKeyTranslator.new()
+    let binding = RemoteKeyBinding { has_callback: false, replacement: .Some(KEYCODE_DPAD_RIGHT) }
+    for code in [KEYCODE_DPAD_UP, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_LEFT, KEYCODE_DPAD_RIGHT] {
+        let multiple = remote_event(code, ACTION_MULTIPLE, 3)
+        let ready = RemoteKeyContext { playing: true, overlay_shown: false, dialog_shown: false }
+        assert translator.translate(multiple, binding, ready, ready) ==
+            .Replacement(remote_event(KEYCODE_DPAD_RIGHT, ACTION_MULTIPLE, 3))
+        let paused = RemoteKeyContext { playing: false, overlay_shown: false, dialog_shown: false }
+        assert translator.translate(multiple, binding, paused, paused) == .Original
+        let dialog = RemoteKeyContext { playing: true, overlay_shown: false, dialog_shown: true }
+        assert translator.translate(multiple, binding, dialog, dialog) == .Original
+        assert translator.translate(remote_event(KEYCODE_DPAD_CENTER, ACTION_DOWN, 0), binding, dialog, dialog) ==
+            .Replacement(remote_event(KEYCODE_DPAD_RIGHT, ACTION_DOWN, 0))
+    }
+}
+
+test "remote collisions recheck context after a blocked callback" {
+    let binding = RemoteKeyBinding { has_callback: true, replacement: .Some(KEYCODE_VOLUME_DOWN) }
+    let shown = RemoteKeyContext { playing: true, overlay_shown: false, dialog_shown: true }
+    let hidden = RemoteKeyContext { playing: true, overlay_shown: false, dialog_shown: false }
+    let down = remote_event(KEYCODE_DPAD_RIGHT, ACTION_DOWN, 0)
+    let up = remote_event(KEYCODE_DPAD_RIGHT, ACTION_UP, 0)
+
+    let changed = RemoteKeyTranslator.new()
+    assert changed.translate(down, binding, shown, hidden) ==
+        .Replacement(remote_event(KEYCODE_VOLUME_DOWN, ACTION_DOWN, 0))
+    assert changed.translate(up, binding, shown, shown) == .Consumed
+
+    let unchanged = RemoteKeyTranslator.new()
+    assert unchanged.translate(down, binding, shown, shown) == .Original
+    assert unchanged.translate(up, binding, hidden, hidden) == .Original
+
+    let allowed = RemoteKeyTranslator.new()
+    assert allowed.translate(down, binding, hidden, shown) == .ConsumedWithCallback
+    assert allowed.translate(up, binding, shown, shown) == .Consumed
+}
+
+test "remote single bindings use the first context" {
+    let translator = RemoteKeyTranslator.new()
+    let remap = RemoteKeyBinding { has_callback: false, replacement: .Some(KEYCODE_VOLUME_DOWN) }
+    let callback = RemoteKeyBinding { has_callback: true, replacement: .None }
+    let shown = RemoteKeyContext { playing: true, overlay_shown: false, dialog_shown: true }
+    let hidden = RemoteKeyContext { playing: true, overlay_shown: false, dialog_shown: false }
+    let down = remote_event(KEYCODE_DPAD_RIGHT, ACTION_DOWN, 0)
+    let up = remote_event(KEYCODE_DPAD_RIGHT, ACTION_UP, 0)
+    assert translator.translate(down, remap, shown, hidden) == .Original
+    assert translator.translate(down, remap, hidden, shown) ==
+        .Replacement(remote_event(KEYCODE_VOLUME_DOWN, ACTION_DOWN, 0))
+    assert translator.translate(up, remap, shown, shown) ==
+        .Replacement(remote_event(KEYCODE_VOLUME_DOWN, ACTION_UP, 0))
+    assert translator.translate(down, callback, shown, hidden) == .Original
+    assert translator.translate(up, callback, hidden, hidden) == .Original
+}
