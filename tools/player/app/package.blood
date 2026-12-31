@@ -1,0 +1,30 @@
+Package {
+    name: "tvprobe"
+    entry: "tvprobe.main"
+    deps: [
+        Dep { name: "number_seek" },
+        Dep {
+            name: "ui"
+            source: .Blood
+            allow_ffi: true
+            allow_callbacks: ["blood_ui_live_relayout_cb"]
+        },
+        Dep { name: "ui.android", source: .Blood, allow_ffi: true },
+    ]
+    ffi: Ffi {
+        symbols: [
+            "blood_android_open", "probe_prepare", "probe_last_release", "probe_read", "probe_seek", "probe_play", "probe_pause", "probe_release", "probe_log", "probe_available", "probe_toast",
+            "blood_android_close",
+            "blood_android_event",
+            "blood_android_snapshot",
+        ]
+        common: Link {
+            c_sources: [
+                "bridge.c",
+            ]
+            include_dirs: ["android"]
+            c_flags: ["-std=c23"]
+            libs: ["android", "log", "m", "dl"]
+        }
+    }
+}

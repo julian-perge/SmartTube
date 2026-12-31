@@ -1,0 +1,241 @@
+namespace tvprobe
+
+pub fn main() {}
+
+extern service Probe {
+    fn available(handle: u64) -> bool = "probe_available"
+    fn toast(handle: u64, text: [u8]) -> bool = "probe_toast"
+    fn log(line: [u8]) = "probe_log"
+    fn last_release() -> i32 = "probe_last_release"
+    fn prepare(handle: u64) -> bool = "probe_prepare"
+    fn read(handle: u64, mut duration: i32, mut position: i32, mut playing: bool) -> bool = "probe_read"
+    fn play(handle: u64) -> bool = "probe_play"
+    fn pause(handle: u64) -> bool = "probe_pause"
+    fn seek_to(handle: u64, ms: i64, mode: i32) -> bool = "probe_seek"
+    fn release(handle: u64) = "probe_release"
+}
+
+@derive(Copy)
+priv struct Player {
+    priv focus: u8
+    priv paused: bool
+    priv sample_ns: u64
+    priv previous: number_seek.KeyAction
+    priv restore_live_edge: bool
+    priv failed: bool = false
+}
+
+priv fn press(mut p: Player, a: i32) -> bool {
+    match a {
+        ui.engine.HOST_KEY_RIGHT | ui.engine.HOST_KEY_DOWN => p.focus = (p.focus + 1) % 3,
+        ui.engine.HOST_KEY_LEFT | ui.engine.HOST_KEY_UP => p.focus = (p.focus + 2) % 3,
+        ui.engine.HOST_KEY_ESCAPE if p.focus != 0 => p.focus = 0,
+        ui.engine.HOST_KEY_ENTER if p.focus != 2 => p.paused = !p.paused,
+        _ => return false,
+    }
+    true
+}
+
+test "focus and pause are independent" {
+    let p = Player { focus: 0, paused: false, sample_ns: 0, previous: .Up, restore_live_edge: true }
+    assert press(mut p, 63235)
+    assert p.focus == 1
+    assert press(mut p, 13)
+    assert p.paused
+    assert press(mut p, 63233)
+    assert p.focus == 2
+    assert !press(mut p, 13)
+    assert press(mut p, 27)
+    assert p.focus == 0 && p.paused
+    assert !press(mut p, 27)
+}
+
+@export("blood_android_open")
+pub fn open(_snapshot: [u8]) -> u64 {
+    std.hot.try_box_new(Player { focus: 0, paused: false, sample_ns: 0, previous: .Up, restore_live_edge: true }).ok() ?? 0
+}
+
+@export("blood_android_close")
+pub fn close(handle: u64) -> bool {
+    std.hot.try_box_drop<Player>(handle)
+}
+
+@export("blood_android_snapshot")
+pub fn save(_handle: u64, mut _out: [u8]) -> u64 { 0 }
+
+priv const SEEK_CLOSEST: i32 = 3
+
+priv fn valid_sample(read: bool, duration: i32, position: i32) -> bool {
+    read && duration == 100000 && position >= 0 && position <= duration
+}
+
+test "an invalid platform state cannot pass as a ready fixture" {
+    assert valid_sample(true, 100000, 0)
+    assert valid_sample(true, 100000, 30000)
+    assert !valid_sample(true, 0, 0)
+    assert !valid_sample(true, -1, 0)
+    assert !valid_sample(true, 99999, 0)
+    assert !valid_sample(false, 100000, 30000)
+    assert !valid_sample(true, 100000, -1)
+    assert !valid_sample(true, 100000, 100001)
+}
+
+priv fn end_trial(handle: u64, mut p: Player, reason: str) -> u32 needs { Probe } {
+    p.failed = true
+    Probe.log("trial_failed=$reason")
+    Probe.release(handle)
+    let _ = std.hot.try_box_put(handle, p)
+    0
+}
+
+@export("blood_android_event")
+pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now: u64, _reduce: bool, _text: [u8]) -> u32 needs { Probe } {
+    let .Some(p) = std.hot.try_box_take<Player>(handle) else { return 0 }
+    if p.failed {
+        let _ = std.hot.try_box_put(handle, p)
+        return 0
+    }
+    if kind == ui.engine.EV_TICK && now < p.sample_ns {
+        let _ = std.hot.try_box_put(handle, p)
+        return ui.android.REQ_WANTS_FRAME
+    }
+    let is_down = kind == ui.engine.EV_KEY || kind == ui.engine.EV_TEXT
+    let forward = false
+    if is_down || kind == ui.engine.EV_KEY_UP {
+        let action: number_seek.KeyAction = if is_down { .Down } else { .Up }
+        forward = number_seek.single_down(p.previous, action)
+        p.previous = action
+    }
+    if kind == ui.engine.EV_TEXT || kind == ui.engine.EV_KEY_UP {
+        let scalar = if is_down { b } else { a }
+        if scalar < 48 || scalar > 57 {
+            let _ = std.hot.try_box_put(handle, p)
+            return ui.android.REQ_WANTS_FRAME
+        }
+        let handled = false
+        let adapter = Platform { handle, request: .None, restore_live_edge: p.restore_live_edge }
+        Probe.log("input ns=$now kind=$kind mods=$mods focus=${p.focus} forward=$forward")
+        if forward && mods == 0 {
+            let key_code = scalar - 48 + 7
+            handled = number_seek.handle_with(mut adapter, p.focus != 1, key_code,
+                { q =>
+                    let ready = Probe.available(q.handle)
+                    Probe.log("available=$ready")
+                    ready
+                },
+                { q => duration_of(mut q) },
+                { q, ms =>
+                    if !q.failed {
+                        q.request = .Some(ms)
+                        let ok = Probe.seek_to(q.handle, ms, SEEK_CLOSEST)
+                        q.failed = !ok
+                        Probe.log("set=$ms ok=$ok")
+                    }
+                },
+                { q, ms =>
+                    if !q.failed {
+                        q.restore_live_edge = false
+                        Probe.log("notify=$ms restore_live_edge=${q.restore_live_edge}")
+                    }
+                },
+                { q, ms =>
+                    if !q.failed {
+                        let text = time_text(ms)
+                        let shown = Probe.toast(q.handle, text)
+                        q.failed = !shown
+                        Probe.log("feedback=$ms text=$text submitted=$shown")
+                    }
+                })
+            if adapter.failed { return end_trial(handle, mut p, "digit") }
+            p.restore_live_edge = adapter.restore_live_edge
+        }
+        if adapter.request is .Some(ms) {
+            Probe.log("handled=$handled requested=$ms")
+        } else {
+            Probe.log("handled=$handled requested=none")
+        }
+        let _ = std.hot.try_box_put(handle, p)
+        if handled { return ui.android.REQ_HANDLED + ui.android.REQ_WANTS_FRAME }
+        return ui.android.REQ_WANTS_FRAME
+    }
+    let duration: i32 = -1
+    let position: i32 = -1
+    let playing = false
+    let read = Probe.read(handle, mut duration, mut position, mut playing)
+    let ready = valid_sample(read, duration, position)
+    if !ready && (read || Probe.available(handle)) {
+        return end_trial(handle, mut p, "sample duration=$duration position=$position")
+    }
+    let old = p.focus
+    let handled = kind == ui.engine.EV_KEY && press(mut p, a)
+    Probe.log("event_ns=$now kind=$kind focus=${p.focus} ready=$ready duration=$duration position=$position playing=$playing handled=$handled")
+    if p.focus == 2 && ready {
+        Probe.release(handle)
+    } else if p.focus != 2 && (kind == ui.engine.EV_RESIZE || kind == ui.engine.EV_FOCUS || old == 2) {
+        if !ready {
+            if !Probe.prepare(handle) { return end_trial(handle, mut p, "prepare") }
+            let prepared = Probe.read(handle, mut duration, mut position, mut playing)
+            if !valid_sample(prepared, duration, position) {
+                return end_trial(handle, mut p, "prepared duration=$duration position=$position")
+            }
+            let saved = Probe.last_release()
+            Probe.log("prepared restore_ms=$saved paused=${p.paused} focus=${p.focus}")
+            if restore(saved) is .Some(target) {
+                if !Probe.seek_to(handle, target, SEEK_CLOSEST) { return end_trial(handle, mut p, "restore") }
+            }
+        }
+        if !p.paused && !playing && !Probe.play(handle) { return end_trial(handle, mut p, "start") }
+    } else if ready && handled && kind == ui.engine.EV_KEY && a == ui.engine.HOST_KEY_ENTER {
+        let ok = if p.paused { Probe.pause(handle) } else { Probe.play(handle) }
+        if !ok { return end_trial(handle, mut p, "toggle") }
+    }
+    p.sample_ns = now + 250000000
+    let _ = std.hot.try_box_put(handle, p)
+    if handled { return ui.android.REQ_HANDLED + ui.android.REQ_WANTS_FRAME }
+    ui.android.REQ_WANTS_FRAME
+}
+
+priv fn restore(released_ms: i32) -> Option<i64> {
+    if released_ms < 0 { return .None }
+    .Some(released_ms.to_i64())
+}
+
+test "restore includes short and non-sync positions without rounding" {
+    assert restore(-1) is .None
+    assert restore(0) is .Some(0)
+    assert restore(1777) is .Some(1777)
+    assert restore(33429) is .Some(33429)
+}
+
+@derive(Copy)
+priv struct Platform {
+    handle: u64
+    request: Option<i64>
+    restore_live_edge: bool
+    failed: bool = false
+}
+
+priv fn duration_of(mut adapter: Platform) -> i64 needs { Probe } {
+    let duration: i32 = -1
+    let position: i32 = -1
+    let playing = false
+    let read = Probe.read(adapter.handle, mut duration, mut position, mut playing)
+    Probe.log("read=$duration")
+    if !valid_sample(read, duration, position) {
+        adapter.failed = true
+        return -1
+    }
+    duration.to_i64()
+}
+
+priv fn time_text(ms: i64) -> str {
+    let seconds = ms / 1000
+    let tail = seconds % 60
+    let pad = if tail < 10 { "0" } else { "" }
+    "${seconds / 60}:$pad$tail"
+}
+
+test "fixture feedback" {
+    assert time_text(30000) == "0:30"
+    assert time_text(60000) == "1:00"
+}

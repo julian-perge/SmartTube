@@ -1,0 +1,29 @@
+--- a/android/host/native_activity.c
++++ b/android/host/native_activity.c
+@@ -157,3 +157,2 @@
+     bool                        tap_was_sliding;
+-    // BLOOD_ANDROID_REQ_HANDLED from the latest BLOOD_ANDROID_EV_KEY.
+     bool                        key_handled;
+@@ -894,3 +893,3 @@
+
+-    if (kind == BLOOD_ANDROID_EV_KEY) {
++    if (kind == BLOOD_ANDROID_EV_KEY || kind == BLOOD_ANDROID_EV_KEY_UP || kind == BLOOD_ANDROID_EV_TEXT) {
+         host->key_handled = (req & BLOOD_ANDROID_REQ_HANDLED) != 0u;
+@@ -1946,2 +1945,4 @@
+     bool shortcut = (mods & (UI_MOD_CMD | UI_MOD_CTRL | UI_MOD_OPT)) != 0u;
++    bool player_digit = !host->wants_keyboard && (mods & ~UI_MOD_REPEAT) == 0 && base >= '0' && base <= '9';
++    if (player_digit) host->key_handled = false;
+     if (kind == BLOOD_ANDROID_EV_KEY_UP || base == UI_KEY_SPACE || shortcut) {
+@@ -1954,3 +1955,3 @@
+     }
+-    return 1;
++    return player_digit ? host->key_handled : 1;
+ }
+@@ -2124,2 +2125,7 @@
+             host->pending_input_event = NULL;
++            if (AInputEvent_getType(ev) == AINPUT_EVENT_TYPE_KEY &&
++                AKeyEvent_getKeyCode(ev) >= AKEYCODE_0 && AKeyEvent_getKeyCode(ev) <= AKEYCODE_9) {
++                __android_log_print(ANDROID_LOG_INFO, "MediaProbe", "finish code=%d action=%d result=%d time_ns=%lld",
++                    AKeyEvent_getKeyCode(ev), AKeyEvent_getAction(ev), handled, (long long)AKeyEvent_getEventTime(ev));
++            }
+             AInputQueue_finishEvent(queue, ev, handled);
