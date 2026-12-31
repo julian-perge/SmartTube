@@ -1,0 +1,229 @@
+namespace number_seek
+
+priv fn avc_video(move id: Option<str>, width: i32, height: i32, fps: f32, bitrate: i32) -> Option<VideoFormat> {
+    .Some(VideoFormat { id, width, height, fps, codec: .Some("avc1.4d401f"), bitrate })
+}
+
+priv fn codec_video(move id: Option<str>, move codec: Option<str>) -> VideoFormat {
+    VideoFormat { id, codec, width: 1280, height: 720, fps: 30.0, bitrate: 700000 }
+}
+
+priv fn video_prefs(alternate_presets: bool, prefer_avc_over_vp9: bool) -> VideoPreferences {
+    VideoPreferences { alternate_presets, prefer_avc_over_vp9 }
+}
+
+test "video normalized height changes at 750" {
+    assert video_height(1280, 749) == 720
+    assert video_height(1280, 750) == 1080
+    assert video_height(1280, 751) == 1080
+}
+
+test "video dimension buckets preserve orientation and the unknown sentinel" {
+    for (edge, below, at) in [(160i32, 144i32, 240i32), (260, 240, 360), (380, 360, 480),
+        (500, 480, 720), (750, 720, 1080), (1085, 1080, 1440), (1500, 1440, 2160),
+        (2200, 2160, 4320), (4400, 4320, 4400)] {
+        assert video_height(100, edge - 1) == below
+        assert video_height(100, edge) == at
+    }
+    for (edge, below, at) in [(280i32, 144i32, 240i32), (440, 240, 360), (650, 360, 480),
+        (870, 480, 720), (1300, 720, 1080), (2000, 1080, 1440), (2600, 1440, 2160),
+        (3900, 2160, 4320), (7700, 4320, -1)] {
+        assert video_height(edge - 1, 100) == below
+        assert video_height(edge, 100) == at
+    }
+    assert video_height(1400, 701) == 720 && video_height(1400, 700) == 1080
+    assert video_height(360, 640) == 720 && video_height(480, 5000) == 5000
+    assert video_height(-1, 720) == -1 && video_height(1280, -1) == -1
+}
+
+test "video bounds for the original three AVC formats" {
+    let prefs = video_prefs(false, false)
+    let low = avc_video(.Some("18"), 640, 360, 30.0, 350000)
+    let mid = avc_video(.Some("22"), 1280, 720, 30.0, 700000)
+    let high = avc_video(.Some("137"), 1920, 1080, 30.0, 1400000)
+    let small = avc_video(.None, 426, 240, 30.0, 100000)
+    assert video_bounds(small, low, prefs) is .Outside
+    assert video_bounds(small, mid, prefs) is .Outside
+    assert video_bounds(small, high, prefs) is .Outside
+    for (fps, within) in [(19.0f32, false), (20.0, false), (21.0, true)] {
+        let target = avc_video(.None, 1280, 720, fps, 100000)
+        assert (video_bounds(target, low, prefs) is .Within) == within
+        assert (video_bounds(target, mid, prefs) is .Within) == within
+        assert video_bounds(target, high, prefs) is .Outside
+    }
+    for (height, within) in [(749i32, false), (750, true), (751, true)] {
+        let target = avc_video(.None, 1280, height, 30.0, 100000)
+        assert video_bounds(target, low, prefs) is .Within
+        assert video_bounds(target, mid, prefs) is .Within
+        assert (video_bounds(target, high, prefs) is .Within) == within
+    }
+    assert video_bounds(.None, low, prefs) is .Outside
+    assert video_bounds(mid, mid, prefs) is .Exact
+    assert compare_video(high, mid, .Default)? == 1 && compare_video(mid, low, .Default)? == 1
+}
+
+test "video FPS gates use raw height and alternate presets use normalized size" {
+    let standard = video_prefs(false, false)
+    let alternate = video_prefs(true, false)
+    let fast = avc_video(.Some("137"), 1920, 1080, 60.0, 1400000)
+    let smaller_fast = avc_video(.Some("22"), 1280, 720, 60.0, 700000)
+    let below = avc_video(.Some("saved"), 1280, 754, 30.0, 100000)
+    let edge = avc_video(.Some("saved"), 1280, 755, 30.0, 100000)
+    let preset = avc_video(.None, 1920, 1080, 30.0, 100000)
+    let wide_preset = avc_video(.None, 1920, 700, 30.0, 100000)
+    assert video_bounds(below, fast, standard) is .Outside
+    assert video_bounds(edge, fast, standard) is .Within
+    assert video_bounds(preset, fast, alternate) is .Outside
+    assert video_bounds(preset, smaller_fast, alternate) is .Within
+    assert video_bounds(preset, smaller_fast, standard) is .Outside
+    assert video_bounds(wide_preset, smaller_fast, alternate) is .Outside
+}
+
+test "video IDs sizes and alternate preset bitrate cap use distinct rules" {
+    let standard = video_prefs(false, false)
+    let alternate = video_prefs(true, false)
+    let saved = avc_video(.Some("22"), 1280, 720, 30.0, 100000)
+    let same_size = avc_video(.Some("22"), 1400, 701, 60.0, 200000000)
+    let larger = avc_video(.Some("22"), 1920, 1080, 30.0, 100000)
+    let eligible = avc_video(.Some("different"), 1280, 720, 30.0, 200000000)
+    assert video_bounds(saved, same_size, alternate) is .Exact
+    assert video_bounds(saved, larger, standard) is .Outside
+    assert compare_video(saved, larger, .Default)? == 0
+    assert video_bounds(saved, eligible, alternate) is .Within
+
+    let target = avc_video(.None, 1280, 720, 30.0, -1)
+    let at_cap = avc_video(.None, 1280, 720, 60.0, 120000000)
+    let over_cap = avc_video(.None, 1280, 720, 60.0, 120000001)
+    assert video_bounds(target, at_cap, alternate) is .Exact
+    assert video_bounds(target, over_cap, alternate) is .Outside
+    assert video_bounds(target, over_cap, standard) is .Exact
+    assert compare_video(target, over_cap, .Default)? == 0
+    assert video_bounds(target, .None, alternate) is .Within
+    assert compare_video(saved, .None, .Default)? == 1 && compare_video(.None, .None, .Default)? == -1
+
+    let very_tall = avc_video(.Some("tall"), 900, 5000, 30.0, -1)
+    let near = avc_video(.Some("near"), 900, 5259, 30.0, -1)
+    let limit = avc_video(.Some("limit"), 900, 5260, 30.0, -1)
+    assert video_bounds(very_tall, near, standard) is .Within
+    assert video_bounds(very_tall, limit, standard) is .Outside
+    let tall_preset = avc_video(.None, 900, 5000, 30.0, -1)
+    let preset_limit = avc_video(.Some("limit"), 900, 5250, 30.0, -1)
+    assert video_bounds(tall_preset, preset_limit, standard) is .Outside
+}
+
+test "video unknown size and low FPS preserve the original distinctions" {
+    let prefs = video_prefs(false, false)
+    let saved = avc_video(.Some("22"), 1280, 720, -1.0, 100000)
+    let wrong_size = avc_video(.Some("different"), -1, 720, 30.0, 100000)
+    let preset = avc_video(.None, 1280, 720, 30.0, 100000)
+    assert video_bounds(saved, wrong_size, prefs) is .Outside
+    assert video_bounds(preset, wrong_size, prefs) is .Within
+    assert compare_video(saved, wrong_size, .Default)? == 0
+    let unknown = avc_video(.Some("unknown"), -1, 720, 30.0, -1)
+    let same_unknown = avc_video(.Some("unknown"), 1280, -1, 60.0, -1)
+    assert video_bounds(unknown, same_unknown, prefs) is .Exact
+    let slow = avc_video(.Some("slow"), 1280, 720, 8.0, 100000)
+    let ten = avc_video(.Some("ten"), 1280, 720, 10.0, 100000)
+    let fast = avc_video(.Some("fast"), 1280, 720, 40.0, 100000)
+    assert video_bounds(saved, slow, prefs) is .Within
+    assert video_bounds(slow, fast, prefs) is .Outside
+    assert compare_video(saved, slow, .Default)? == 0
+    assert compare_video(slow, ten, .Default)? == 2 && compare_video(fast, slow, .Default)? == 2
+}
+
+test "video HDR uses present IDs before case sensitive preset codecs" {
+    for (id, hdr) in [("329", false), ("330", true), ("337", true), ("338", false),
+        ("693", false), ("694", true), ("701", true), ("702", false), ("+0330", true),
+        ("", false), ("330x", false), (" 330", false)] {
+        assert video_is_hdr(codec_video(.Some(id.clone()), .Some("vp9.2"))) == hdr
+    }
+    for (codec, hdr) in [("vp9.2", true), ("VP9.2", false), ("vp9.2.more", false),
+        ("av01.0.08M.10.0.110.09.18.09.0", true), ("av01.0.08M.10.0.110.09.16.09.0", true),
+        ("avchdr", true), ("AVCHDR", false)] {
+        assert video_is_hdr(codec_video(.None, .Some(codec.clone()))) == hdr
+    }
+    let hdr_track = avc_video(.Some("330"), 1280, 720, 30.0, 100000)
+    let sdr_track = avc_video(.Some("22"), 1280, 720, 30.0, 100000)
+    let sdr_preset = avc_video(.None, 1280, 720, 30.0, 100000)
+    let prefs = video_prefs(false, false)
+    assert video_bounds(sdr_preset, hdr_track, prefs) is .Outside
+    assert video_bounds(sdr_track, hdr_track, prefs) is .Outside
+    assert video_bounds(hdr_track, sdr_track, prefs) is .Within
+    assert compare_video(hdr_track, sdr_track, .Default)? == 3
+}
+
+test "video short codec weights and bitrate tie break follow distinct predicates" {
+    assert video_short_codec("VP09.00", .Default) == "vp9"
+    assert video_short_codec("prefix.AVC1", .Default) == "avc"
+    assert video_short_codec("AVC1.AV01", .Default) == "av1"
+    assert video_short_codec("MP4A.40.2", .Default) == "mp4a"
+    assert video_short_codec("VORBIS.1", .Default) == "vorbis"
+    assert video_short_codec("HVC1.2", .Default) == "hvc1.2"
+    let avc: Option<VideoFormat> = .Some(codec_video(.Some("avc"), .Some("AVC1.AV01")))
+    let vp9: Option<VideoFormat> = .Some(codec_video(.Some("vp9"), .Some("VP09.00")))
+    let av1: Option<VideoFormat> = .Some(codec_video(.Some("av1"), .Some("AV01.0")))
+    let prefs = video_prefs(false, false)
+    let flipped = video_prefs(false, true)
+    assert video_codec_weight(avc, prefs) == 28 && video_codec_weight(avc, flipped) == 31
+    assert video_codec_weight(vp9, prefs) == 31 && video_codec_weight(vp9, flipped) == 28
+    assert video_codec_weight(av1, prefs) == 14 && video_codec_weight(.None, flipped) == 0
+    assert video_codec_weight(.Some(codec_video(.None, .None)), prefs) == 0
+    assert !video_codec_equals(codec_video(.None, .None), codec_video(.None, .None), .Default)
+    assert video_codec_equals(codec_video(.None, .Some("VP09.00")), codec_video(.None, .Some("vp9")), .Default)
+
+    let hdr = avc_video(.Some("330"), 1280, 720, 30.0, 700000)
+    let sdr = avc_video(.Some("137"), 1920, 1080, 60.0, 1400000)
+    let other_codec: Option<VideoFormat> = .Some(VideoFormat {
+        id: .Some("137"), width: 1920, height: 1080, fps: 60.0, codec: .Some("vp09"), bitrate: 1400000
+    })
+    assert compare_video(hdr, sdr, .Default)? == -700000
+    assert compare_video(hdr, other_codec, .Default)? == 0
+    let known = avc_video(.Some("known"), 1280, 720, 30.0, 700000)
+    let unknown = avc_video(.Some("unknown"), 1280, 720, 30.0, -1)
+    assert compare_video(known, unknown, .Default)? == 700001 && compare_video(unknown, known, .Default)? == -700001
+}
+
+test "video comparison needs the left codec only for a tie between distinct IDs" {
+    let missing: Option<VideoFormat> = .Some(codec_video(.Some("22"), .None))
+    let other = avc_video(.Some("23"), 1280, 720, 30.0, 700000)
+    let result: Option<i32> = try compare_video(missing, other, .Default)
+    assert result.is_none()
+    assert compare_video(other, missing, .Default)? == 0
+    assert compare_video(missing, missing, .Default)? == 0
+    assert compare_video(missing, avc_video(.Some("23"), 1920, 1080, 30.0, 700000), .Default)? == -1
+}
+
+test "video short codec distinguishes uppercase I in Turkic casing" {
+    assert video_short_codec("VORBIS", .Default) == "vorbis"
+    assert video_short_codec("VoRbIs.1", .Default) == "vorbis"
+    assert video_short_codec("I.Ii", .Default) == "i.ii"
+    for locale in [VideoCodecLocale.Turkish, .Azerbaijani] {
+        assert video_short_codec("VORBIS", locale) == "vorbıs"
+        assert video_short_codec("VoRbIs.1", locale) == "vorbıs.1"
+        assert video_short_codec("VoRbiS.1", locale) == "vorbis"
+        assert video_short_codec("I-VP09", locale) == "vp9"
+        assert video_short_codec("I.Ii", locale) == "ı.ıi"
+    }
+}
+
+test "video Turkic codec equality controls the bitrate tie break" {
+    let upper = codec_video(.Some("upper"), .Some("I"))
+    let lower = VideoFormat {
+        id: .Some("lower"), width: 1280, height: 720, fps: 30.0, codec: .Some("i"), bitrate: 1
+    }
+    let vorbis = codec_video(.Some("vorbis"), .Some("VORBIS"))
+    let mixed = codec_video(.Some("mixed"), .Some("VoRbiS.1"))
+    assert video_codec_equals(upper, lower, .Default)
+    assert video_codec_equals(vorbis, mixed, .Default)
+    for locale in [VideoCodecLocale.Turkish, .Azerbaijani] {
+        assert !video_codec_equals(upper, lower, locale)
+        assert !video_codec_equals(vorbis, mixed, locale)
+    }
+    let upper_track: Option<VideoFormat> = .Some(upper)
+    let lower_track: Option<VideoFormat> = .Some(lower)
+    assert compare_video(upper_track, lower_track, .Default)? == 699999
+    for locale in [VideoCodecLocale.Turkish, .Azerbaijani] {
+        assert compare_video(upper_track, lower_track, locale)? == 0
+        assert compare_video(lower_track, upper_track, locale)? == 0
+    }
+}
