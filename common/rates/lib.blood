@@ -1,0 +1,241 @@
+namespace rates
+
+priv const DECIMAL: Option<regex.Matcher> = (try regex.Matcher.compile(r"[-+]?\p{Nd}*\.?\p{Nd}+", regex.CompileOptions {})).ok()
+
+priv fn unicode_16_digit_missing_in_icu_72(code: u32) -> bool {
+    (code >= 0x10D40 && code <= 0x10D49) ||
+    (code >= 0x116D0 && code <= 0x116E3) ||
+    (code >= 0x11BF0 && code <= 0x11BF9) ||
+    (code >= 0x16130 && code <= 0x16139) ||
+    (code >= 0x16D70 && code <= 0x16D79) ||
+    (code >= 0x1CCF0 && code <= 0x1CCF9) ||
+    (code >= 0x1E5F1 && code <= 0x1E5FA)
+}
+
+priv fn unicode_15_digit_missing_on_api33(code: u32) -> bool {
+    (code >= 0x11F50 && code <= 0x11F59) ||
+    (code >= 0x1E4F0 && code <= 0x1E4F9)
+}
+
+@derive(Copy)
+priv enum DigitSet { Api33, Api34 }
+
+pub struct Reader {
+    decimal: regex.Matcher
+    digits: DigitSet
+}
+
+pub fn Reader.new() -> Option<Reader> {
+    Reader.with_digits(.Api34)
+}
+
+pub fn Reader.api33() -> Option<Reader> {
+    Reader.with_digits(.Api33)
+}
+
+priv fn Reader.with_digits(digits: DigitSet) -> Option<Reader> {
+    let .Some(decimal) = DECIMAL else { return .None }
+    .Some(Reader { decimal, digits })
+}
+
+pub fn Reader.numeric(reader: Reader, token: str) -> bool {
+    let api33 = reader.digits is .Api33
+    for digit in token.chars() {
+        if unicode_16_digit_missing_in_icu_72(digit) { return false }
+        if api33 && unicode_15_digit_missing_on_api33(digit) { return false }
+    }
+    reader.decimal.matches(token)
+}
+
+pub fn Reader.rate(reader: Reader, token: str, fallback: f32) -> f32 fails { std.Malformed } {
+    if !reader.numeric(token) { return fallback }
+    std.num.parse_f32(token)?
+}
+
+pub struct Decoded {
+    pub state: number_seek.SpeedPreferences
+    pub unnamed: Option<f32>
+}
+
+priv fn flag(record: number_seek.PlayerRecord, index: u64, fallback: bool) -> bool {
+    let .Some(token) = record.field(index) else { return fallback }
+    std.text.eq_ignore_ascii_case(token, "true")
+}
+
+priv fn outer(reader: Reader, record: number_seek.PlayerRecord, index: u64) -> f32 fails { std.Malformed } {
+    let .Some(token) = record.field(index) else { return 1.0 }
+    reader.rate(token, 1.0)?
+}
+
+priv fn parts(raw: str, move delimiter: str) -> Vec<view str> {
+    let fields = raw.split_views(move delimiter)
+    let count = fields.len()
+    while count > 0 && fields[count - 1].is_empty() { count -= 1 }
+    fields.truncate(count)
+    fields
+}
+
+priv fn channel(reader: Reader, item: str, mut named: Map<str, f32>) -> Option<f32> fails { std.Malformed } {
+    let pair = parts(item, "&vi;")
+    if pair.len() != 2 { return .Some(1.0) }
+    let value = reader.rate(pair[1], -1.0)?
+    if pair[0] == "null" { return .Some(value) }
+    named.insert(pair[0].to_owned(), value)
+    .None
+}
+
+priv fn channels(reader: Reader, raw: str, mut named: Map<str, f32>) -> Option<f32> fails { std.Malformed } {
+    let start: u64 = 0
+    while start < raw.len() && raw.byte(start) <= 32 { start += 1 }
+    if start == raw.len() || raw == "null" { return .None }
+
+    let unnamed: Option<f32> = .None
+    for item in parts(raw, "%AR%") {
+        if channel(reader, item, mut named)? is .Some(value) { unnamed = .Some(value) }
+    }
+    unnamed
+}
+
+pub fn Reader.decode(reader: Reader, source: Option<number_seek.PlayerRecord>) -> Decoded fails { std.Malformed } {
+    let modes = number_seek.SpeedModes { all: false, video: false, channel: true }
+    let current: f32 = 1.0
+    let last: f32 = 1.0
+    let named = Map.new<str, f32>()
+    let unnamed: Option<f32> = .None
+    if source is .Some(r) {
+        current = outer(reader, r, 15)?
+        modes = number_seek.SpeedModes {
+            all: flag(r, 21, false)
+            video: flag(r, 29, false)
+            channel: flag(r, 56, true)
+        }
+        last = outer(reader, r, 48)?
+        if r.field(57) is .Some(raw) {
+            unnamed = channels(reader, raw, mut named)?
+        }
+    }
+    Decoded { state: number_seek.SpeedPreferences.restore(modes, current, last, move named), unnamed }
+}
+
+test "errors on outer or nested conversion retain raw bytes even with modes disabled" {
+    let .Some(reader) = Reader.new() else { assert false; return }
+    for index in [15u64, 48, 57] {
+        let fields = Vec.filled(59, "false")
+        fields[index] = if index == 57 { "A&vi;1.5%AR%null&vi;٢%AR%B&vi;2" } else { "２" }
+        let raw = std.text.join(fields, "%OB%")
+        let record: Option<number_seek.PlayerRecord> = .Some(number_seek.PlayerRecord.parse(raw))
+        assert (try reader.decode(record)).is_err()
+        let .Some(retained) = record else { assert false; return }
+        assert retained.raw == raw
+    }
+}
+
+test "ICU 72 numeric rejection defaults saved speeds in each field" {
+    let .Some(reader) = Reader.new() else { assert false; return }
+    let defaults: u64 = 0
+    for (index, token) in [(15u64, "+\u{10D43}"), (15, "-1.\u{116D3}"), (48, "-.\u{10D43}"),
+                           (48, "\u{116D3}1"), (57, "1\u{10D43}.2"), (57, "+\u{116D3}.5")] {
+        let fields = Vec.filled(58, "false")
+        fields[21] = "true"
+        fields[15] = "1.5"
+        fields[48] = "1.25"
+        fields[56] = "true"
+        fields[index] = if index == 57 { "A&vi;${token}" } else { token.clone() }
+        let raw = std.text.join(fields, "%OB%")
+        if (try reader.decode(.Some(number_seek.PlayerRecord.parse(raw)))) is .Ok(decoded) {
+            let current = if index == 15 { 1.0 } else { 1.5 }
+            let last = if index == 48 { 1.0 } else { 1.25 }
+            let named = if index == 57 { -1.0 } else { 1.0 }
+            assert decoded.state.get_speed(.None) == current
+            assert decoded.state.last_speed() == last
+            assert decoded.state.get_speed(.Some("A")) == named
+            defaults += 1
+        }
+    }
+    assert defaults == 6
+}
+
+test "API 33 falls back where API 34 accepts Kawi and Nag Mundari digits" {
+    let .Some(api33) = Reader.api33() else { assert false; return }
+    let .Some(api34) = Reader.new() else { assert false; return }
+    let tokens: Vec<str> = ["-1.\u{11F55}", "+\u{1E4F5}.5", "\u{11F50}\u{1E4F9}"]
+    for start in [0x11F50u32, 0x1E4F0] {
+        for code in start..start + 10 {
+            tokens.push(std.text.from_scalar(code))
+        }
+    }
+    for token in tokens {
+        assert !api33.numeric(token)
+        let .Ok(value) = try api33.rate(token, -1.0) else { assert false; return }
+        assert value == -1.0
+        assert api34.numeric(token)
+        assert (try api34.rate(token, -1.0)).is_err()
+    }
+}
+
+test "both digit sets retain shared numeric and rejection behavior" {
+    let .Some(api33) = Reader.api33() else { assert false; return }
+    let .Some(api34) = Reader.new() else { assert false; return }
+    for reader in [api33, api34] {
+        let .Ok(value) = try reader.rate("+1.25", -1.0) else { assert false; return }
+        assert value == 1.25
+        for token in ["\u{11DA9}", "\u{1E950}", "1.٢"] {
+            assert reader.numeric(token)
+            assert (try reader.rate(token, -1.0)).is_err()
+        }
+        for token in ["\u{11F4F}", "\u{11F5A}", "\u{1E4EF}", "\u{1E4FA}",
+                      "\u{11F50}.\u{10D43}", "+\u{116D3}.\u{1E4F9}"] {
+            assert !reader.numeric(token)
+            let .Ok(fallback) = try reader.rate(token, -1.0) else { assert false; return }
+            assert fallback == -1.0
+        }
+    }
+}
+
+test "missing channel flag differs from explicit empty" {
+    let .Some(reader) = Reader.new() else { assert false; return }
+    let .Ok(absent) = try reader.decode(.None) else { assert false; return }
+    assert absent.state.modes().channel
+    let raw = std.text.repeat("%OB%", 58)
+    let full = "${raw}1"
+    let .Ok(empty) = try reader.decode(.Some(number_seek.PlayerRecord.parse(full))) else { assert false; return }
+    assert !empty.state.modes().channel
+    assert empty.state.last_speed() == 1.0
+}
+
+test "global and channel speeds coexist and the last entry for each key wins" {
+    let .Some(reader) = Reader.new() else { assert false; return }
+    let fields = Vec.filled(59, "unused")
+    fields[15] = "1.5"
+    fields[21] = "True"
+    fields[29] = "true"
+    fields[48] = "1.25"
+    fields[56] = "TRUE"
+    fields[57] = "broken%AR%A&vi;1%AR%null&vi;1.75%AR%&vi;bad%AR%A&vi;2&vi;%AR%"
+    let raw = std.text.join(fields, "%OB%")
+    let record: Option<number_seek.PlayerRecord> = .Some(number_seek.PlayerRecord.parse(raw))
+    let .Ok(decoded) = try reader.decode(record) else { assert false; return }
+    let modes = decoded.state.modes()
+    assert modes.all && modes.video && modes.channel
+    assert decoded.state.last_speed() == 1.25
+    assert decoded.unnamed == .Some(1.75)
+    assert decoded.state.get_speed(.None) == 1.5
+    assert decoded.state.get_speed(.Some("null")) == 1.0
+    assert decoded.state.get_speed(.Some("")) == -1.0
+    assert decoded.state.get_speed(.Some("A")) == 2.0
+    let .Some(retained) = record else { assert false; return }
+    assert retained.raw == raw
+}
+
+test "disabled global speed resets current while malformed last falls back" {
+    let .Some(reader) = Reader.new() else { assert false; return }
+    let fields = Vec.filled(58, "false")
+    fields[15] = "2"
+    fields[48] = "1e2"
+    fields[57] = "null&vi;2%AR%invalid"
+    let raw = std.text.join(fields, "%OB%")
+    let .Ok(decoded) = try reader.decode(.Some(number_seek.PlayerRecord.parse(raw))) else { assert false; return }
+    assert decoded.state.get_speed(.None) == 1.0
+    assert decoded.state.last_speed() == 1.0
+    assert decoded.unnamed == .Some(1.0)
+}

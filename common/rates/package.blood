@@ -1,0 +1,7 @@
+Package {
+    name: "rates"
+    deps: [
+        Dep { name: "number_seek", source: .Path { path: "../blood" } }
+        Dep { name: "regex", source: .Blood }
+    ]
+}
