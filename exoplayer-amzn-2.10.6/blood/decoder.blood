@@ -1,0 +1,75 @@
+namespace sidx
+
+@derive(Copy)
+pub enum Output { Invalid, Empty, DecodeOnly, Display }
+
+@derive(Copy)
+priv enum Phase { Feeding, Exhausted, Draining, Ended }
+
+@derive(Copy)
+priv struct Receipt {
+    priv pts_us: i64
+    priv decode_only: bool
+}
+
+pub struct DecoderQueue {
+    priv feed: Feed
+    priv receipts: std.VecDeque<Receipt>
+    priv phase: Phase
+}
+
+pub fn DecoderQueue.new(cursor: Cursor) -> DecoderQueue {
+    DecoderQueue { feed: Feed.new(cursor), receipts: std.VecDeque.new(), phase: .Feeding }
+}
+
+pub fn DecoderQueue.len(q: DecoderQueue) -> u64 { q.receipts.len() }
+
+pub fn DecoderQueue.full(q: DecoderQueue) -> bool { q.len() >= 8 }
+
+pub fn DecoderQueue.ended(q: DecoderQueue) -> bool { q.phase is .Ended }
+
+pub fn DecoderQueue.load(mut q: DecoderQueue, data: [u8], init: Initialization) -> Load {
+    if !(q.phase is .Feeding) { return .End }
+    let step = q.feed.load(data, init)
+    if step is .End { q.phase = .Exhausted }
+    step
+}
+
+pub fn DecoderQueue.pending(q: DecoderQueue) -> Option<(Sample, [u8])> {
+    if q.full() { return .None }
+    q.feed.pending()
+}
+
+pub fn DecoderQueue.submitted(mut q: DecoderQueue, position: i64) -> bool {
+    let .Some((sample, _)) = q.pending() else { return false }
+    if !q.feed.submitted(position) { return false }
+    q.receipts.push_back(Receipt { pts_us: sample.pts_us, decode_only: sample.decode_only })
+    true
+}
+
+pub fn DecoderQueue.end_submitted(mut q: DecoderQueue) -> bool {
+    if !(q.phase is .Exhausted) { return false }
+    q.phase = .Draining
+    true
+}
+
+pub fn DecoderQueue.next_pts_us(q: DecoderQueue) -> Option<i64> {
+    let .Some(first) = q.receipts.front() else { return .None }
+    .Some(first.pts_us)
+}
+
+pub fn DecoderQueue.receive(mut q: DecoderQueue, pts_us: i64, size: i32, end: bool) -> Output {
+    if size < 0 || q.ended() { return .Invalid }
+    if end {
+        let remaining: u64 = if size > 0 { 1 } else { 0 }
+        if !(q.phase is .Draining) || q.len() != remaining { return .Invalid }
+    }
+    let result: Output = .Empty
+    if size > 0 {
+        if q.next_pts_us() != .Some(pts_us) { return .Invalid }
+        let .Some(first) = q.receipts.pop_front() else { return .Invalid }
+        result = if first.decode_only { .DecodeOnly } else { .Display }
+    }
+    if end { q.phase = .Ended }
+    result
+}

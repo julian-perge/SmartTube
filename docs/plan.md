@@ -94,6 +94,12 @@ For `SpeedUp` or `SpeedDown`, pass the current playback speed and both list sett
 
 ## Speed settings
 
+Run `blood pkg fetch` in `common` and check that `package.lock` stays unchanged. Run the frozen checks there for player controls, speed settings and search together.
+
+Create a [Reader](../common/rates/lib.blood) once. If setup returns `None`, the numeric matcher is unavailable. Pass the optional record from `read_player_data` to `Reader.decode`. Keep the record alongside the result. The result separates named channels from the unnamed entry, but only the record retains duplicate entries and their spelling.
+
+An invalid number defaults to 1 for the current and last rates or -1 inside a channel pair. A token that passes the numeric check can still fail conversion. On Android TV API 34, the original helper accepted `２`, `٢` and `२.५` as numeric and then threw. JDK 11 rejected all three at the numeric check. The reader reports `std.Malformed` on these inputs, even if the global flag would discard the current rate.
+
 Pass the decoded settings to [`SpeedPreferences.restore`](../common/blood/speed_preferences.blood). [PlayerData](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerData.java#L782) restores the global, video and channel flags independently from fields 21, 29 and 56. Only the global flag keeps the current rate from field 15. Otherwise playback starts at 1.0. Keep the last rate from field 48 and the named rates from field 57. A mode edit selects one mode or turns all three off. It keeps the named rates.
 
 A [channel lookup](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerData.java#L558) in channel mode changes the current rate. A missing channel selects 1.0. A later call without a channel returns the current rate. Neither lookup requests a save.
@@ -155,6 +161,16 @@ The [original queue](../exoplayer-amzn-2.10.6/library/core/src/main/java/com/goo
 For a decoder that can be busy, initialize [Feed](../exoplayer-amzn-2.10.6/blood/feed.blood) with the seek cursor. Call `load` with the original file and initialization. The feed holds one fragment at a time. Read the sample and bytes with `pending()`. If the decoder is busy, retry that picture. Call `submitted(sample.position)` once the decoder has accepted the bytes and the borrow has ended.
 
 The final submission frees that fragment for the next load. Keep a separate record of outstanding decoder outputs, including the decode-only flag. `End` means the input is exhausted. The decoder can still have pictures to return. Replace the feed on a seek and discard acknowledgments from the old request.
+
+### Matching decoder output
+
+For an AVC stream that returns pictures in input order, [DecoderQueue](../exoplayer-amzn-2.10.6/blood/decoder.blood) wraps the feed. It keeps each accepted picture's timestamp and decode-only flag until the decoder returns that picture. Use `Cursor.cutoff_us()` if the caller needs the effective cutoff after a seek.
+
+Call `load` even with eight pictures outstanding. The queue blocks the ninth picture, but a decoder that still holds the last eight can need the end signal to release them. When `load` returns `End`, send that signal. If the decoder is busy, retry it. Call `end_submitted()` once the decoder accepts it. Then stop sending input and drain output only. Further calls to `load` still return `End`.
+
+Use `next_pts_us()` for the next expected picture time. Pass each returned buffer's timestamp, size and end flag to `receive`. Only `Display` permits rendering. Release `DecodeOnly` and `Empty` buffers without drawing. Empty buffers consume no picture. The final picture can carry the end flag, or a separate empty buffer can end the stream. Check `ended()` for completion.
+
+On `Invalid`, release the buffer without drawing and stop the attempt. Stop on a failed release too. Start a new queue and isolate all old decoder callbacks on every seek, including empty end buffers. Empty buffers carry no picture timestamp to check. Even a stale picture can share a timestamp with the new seek. Reordered output, codecs requiring more than eight pending inputs, and presentation timing remain open.
 
 ## Comparisons
 
