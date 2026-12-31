@@ -1,0 +1,118 @@
+namespace sidx
+
+priv fn check_dash(
+    candidate: Option<DashIndex>, first: i64, offset_us: i64, times: [(i64, i64)], queries: [(i64, i64)],
+) {
+    let .Some(index) = candidate else { assert false; return }
+    assert index.len() == times.len.to_i64()
+    assert index.presentation_offset_us() == offset_us
+    assert index.segment(first - 1).is_none()
+    assert index.segment(first + index.len()).is_none()
+    for i in 0..times.len {
+        let .Some(segment) = index.segment(first + i.to_i64()) else { assert false; return }
+        let (start_us, duration_us) = times[i]
+        assert segment.start_us == start_us
+        assert segment.duration_us == duration_us
+    }
+    for (query_us, number) in queries {
+        assert index.lookup(query_us) == number
+    }
+}
+
+priv fn dash_entries(times: [(i64, i64)]) -> Vec<DashTimelineEntry> {
+    let entries: Vec<DashTimelineEntry> = []
+    for (start_ticks, duration_ticks) in times {
+        entries.push(DashTimelineEntry { start_ticks, duration_ticks })
+    }
+    entries
+}
+
+test "DASH expanded timeline with a nonzero first timestamp" {
+    let entries = dash_entries([(6009, 2002), (8011, 2002), (10013, 2002), (12015, 1985), (14000, 2000)])
+    check_dash(DashIndex.timeline(1000, 0, 0, entries), 0, 0,
+        [(6009000, 2002000), (8011000, 2002000), (10013000, 2002000), (12015000, 1985000), (14000000, 2000000)],
+        [(6008999, 0), (8010999, 0), (8011000, 1), (13999999, 3), (14000000, 4), (16000001, 4)])
+}
+
+test "DASH expanded list snapshots use the supplied start and offset" {
+    let entries = dash_entries([(0, 4804), (4804, 5338), (10142, 4938)])
+    check_dash(DashIndex.timeline(1000, 34740095, 1292317, entries), 1292317, 34740095000,
+        [(-34740095000, 4804000), (-34735291000, 5338000), (-34729953000, 4938000)],
+        [(-34740095001, 1292317), (-34735291001, 1292317), (-34735291000, 1292318),
+         (0, 1292319), (4803999, 1292319), (4804000, 1292319), (15080001, 1292319)])
+    check_dash(DashIndex.timeline(1000, 0, 0, entries), 0, 0,
+        [(0, 4804000), (4804000, 5338000), (10142000, 4938000)],
+        [(-34740095001, 0), (-34735291001, 0), (-34735291000, 0),
+         (0, 0), (4803999, 0), (4804000, 1), (15080001, 2)])
+}
+
+test "DASH timeline offsets and durations scale independently" {
+    check_dash(DashIndex.timeline(8, 3, 11, dash_entries([(4, 16), (20, 16), (36, 10)])), 11, 375000,
+        [(125000, 2000000), (2125000, 2000000), (4125000, 1250000)],
+        [(124999, 11), (2124999, 11), (2125000, 12), (4124999, 12), (4125000, 13), (5250001, 13), (5375001, 13)])
+    check_dash(DashIndex.timeline(3, 2, 7, dash_entries([(1, 1), (2, 2), (4, 1)])), 7, 666666,
+        [(-333333, 333333), (0, 666666), (666666, 333333)],
+        [(-333334, 7), (-333333, 7), (-1, 7), (0, 8), (666665, 8), (666666, 9), (1000001, 9)])
+}
+
+test "DASH fixed duration counts and final durations" {
+    check_dash(DashIndex.fixed(8, 3, 11, 5250000, 16, .None), 11, 375000,
+        [(0, 2000000), (2000000, 2000000), (4000000, 1250000)],
+        [(-1, 11), (1999999, 11), (2000000, 12), (3999999, 12), (4000000, 13), (5250001, 13)])
+    check_dash(DashIndex.fixed(8, 3, 11, 1, 16, .None), 11, 375000, [(0, 1)],
+        [(-1, 11), (0, 11), (1, 11), (2, 11)])
+    check_dash(DashIndex.fixed(8, 3, 11, 5250000, 16, .Some(12)), 11, 375000,
+        [(0, 2000000), (2000000, 3250000)], [(-1, 11), (2000000, 12), (4000000, 12), (5250001, 12)])
+    check_dash(DashIndex.fixed(8, 3, 11, 0, 16, .None), 11, 375000, [], [(-1, 11), (0, 11), (1, 11)])
+    check_dash(DashIndex.fixed(8, 3, 11, 0, 16, .Some(11)), 11, 375000, [(0, 0)],
+        [(-1, 11), (0, 11), (1, 11)])
+    check_dash(DashIndex.timeline(8, 3, 11, []), 11, 375000, [], [(-1, 11), (0, 11), (1, 11)])
+}
+
+test "DASH thirds lookup divides by the truncated fixed duration" {
+    check_dash(DashIndex.fixed(3, 1, 4, 1000000, 1, .None), 4, 333333,
+        [(0, 333333), (333333, 333333), (666666, 333333), (1000000, 0)],
+        [(-1, 4), (333332, 4), (333333, 5), (666666, 6),
+         (999998, 6), (999999, 7), (1000000, 7), (1000001, 7)])
+}
+
+test "DASH lookup handles quantized starts and extreme signed values" {
+    check_dash(DashIndex.timeline(10000000, 0, 11, dash_entries([(0, 10), (1, 10), (2, 10), (3, 10), (4, 10)])),
+        11, 0, [(0, 1), (0, 1), (0, 1), (0, 1), (0, 1)], [(std.i64.MIN, 11), (0, 13), (std.i64.MAX, 15)])
+    check_dash(DashIndex.timeline(1000000, 0, 1, dash_entries([(std.i64.MIN, 1), (-1, 1)])),
+        1, 0, [(std.i64.MIN, 1), (-1, 1)], [(std.i64.MIN, 1), (-2, 1), (-1, 2)])
+    let count = std.i32.MAX.to_i64()
+    let first = std.i64.MAX - (count - 1)
+    let .Some(index) = DashIndex.fixed(1000000, 0, first, count, 1, .None) else { assert false; return }
+    assert index.len() == count
+    assert index.lookup(std.i64.MIN) == first
+    assert index.lookup(std.i64.MAX) == std.i64.MAX
+    let .Some(last) = index.segment(std.i64.MAX) else { assert false; return }
+    assert last.start_us == count - 1 && last.duration_us == 1
+}
+
+test "DASH rejects malformed and overflowing finite indexes" {
+    let max = std.i64.MAX
+    assert DashIndex.fixed(0, 0, 0, 1, 1, .None).is_none()
+    assert DashIndex.fixed(1, 0, -1, 1, 1, .None).is_none()
+    assert DashIndex.fixed(1, 0, 0, -9223372036854775807, 1, .Some(0)).is_none()
+    assert DashIndex.fixed(1, 0, 0, 1, 0, .None).is_none()
+    assert DashIndex.fixed(2000000, 0, 0, 1, 1, .None).is_none()
+    assert DashIndex.fixed(1, 0, 11, 1, 1, .Some(10)).is_none()
+    assert DashIndex.fixed(1, 0, 11, 1, 1, .Some(12)).is_none()
+    assert DashIndex.fixed(1, 0, 0, 0, 1, .Some(max)).is_none()
+    assert DashIndex.fixed(1000000, 0, 0, max, 1, .None).is_none()
+    assert DashIndex.fixed(1000000, 0, max, 2, 1, .None).is_none()
+    assert DashIndex.fixed(1000000, 0, 0, max, max, .None).is_none()
+    assert DashIndex.fixed(1000000, 0, 0, max, 9000000000000, .Some(2000000)).is_none()
+    assert DashIndex.fixed(3, max, 0, 1, 1, .None).is_none()
+    assert DashIndex.timeline(0, 0, 0, []).is_none()
+    assert DashIndex.timeline(1, 0, -1, []).is_none()
+    assert DashIndex.timeline(1, 0, 0, dash_entries([(0, 0)])).is_none()
+    assert DashIndex.timeline(1, 0, 0, dash_entries([(1, 1), (0, 1)])).is_none()
+    assert DashIndex.timeline(1, 0, max, dash_entries([(0, 1), (1, 1)])).is_none()
+    assert DashIndex.timeline(1000000, -1, 0, dash_entries([(max, 1)])).is_none()
+    assert DashIndex.timeline(3, 0, 0, dash_entries([(std.i64.MIN, 1)])).is_none()
+    assert DashIndex.timeline(1, 0, 0, dash_entries([(max, 1)])).is_none()
+    assert DashIndex.timeline(1, 0, 0, dash_entries([(0, max)])).is_none()
+}

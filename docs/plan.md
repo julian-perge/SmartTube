@@ -170,6 +170,18 @@ Higher resolution comes first, then higher bitrate. If both values match, the ea
 
 Keep the original parser for raw fields, malformed values, negative metrics, global segment lists and manifest construction. The selector excludes formats marked with global segments. It does not order language groups or choose a playback quality. Removing the selector and its tests leaves the app unchanged.
 
+## Finite DASH indexes
+
+Use [DashIndex](../exoplayer-amzn-2.10.6/blood/dash.blood) for a fixed-duration template with a known period or for a timeline already expanded into individual segments. Pass the timescale in ticks per second, the presentation offset in ticks and the first segment number. Queries and returned times use microseconds.
+
+For a fixed template, pass the duration in ticks and an optional inclusive last number. Lookup divides by the truncated duration. Start times scale the elapsed ticks instead. At three ticks per second, a duration of one tick gives the fourth segment a start of 1,000,000 microseconds. A request at 999,999 already selects it. The last duration uses the remaining period and can be zero.
+
+For a timeline, pass ordered start and duration pairs in ticks. The index subtracts the offset before scaling each start and preserves the listed duration. A start can be negative.
+
+An empty timeline or a zero-length fixed period without a last number has no segments. Lookup returns the first number, but requesting that segment returns `None`. If the fixed template explicitly ends at its first number, a zero-length period has one segment of duration zero.
+
+Keep the original code for XML, live updates, unbounded indexes and unsupported arithmetic. The fixed constructor rejects a last start beyond the period. The timeline uses the offset supplied for the current snapshot. It does not track a separate representation offset across updates. Removing the DASH index leaves the MP4 reader available.
+
 ## MP4 segment index
 
 Run `blood test` in [exoplayer-amzn-2.10.6/blood](../exoplayer-amzn-2.10.6/blood/). The original player still handles playback. The reader and its CI step can be removed independently.
