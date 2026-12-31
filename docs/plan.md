@@ -136,6 +136,14 @@ The [original queue](../exoplayer-amzn-2.10.6/library/core/src/main/java/com/goo
 
 `Loaded` returns the segment number, segment, sample metadata and Annex B bytes. Only a successful read advances the cursor. Retry a `Truncated` result with more input. An `Invalid` result means the segment or its contents failed validation. `End` means the index is exhausted, even if the final request had no eligible picture.
 
+### Submitting pictures
+
+[Fragment.picture](../exoplayer-amzn-2.10.6/blood/fragment.blood) borrows the Annex B bytes for one sample. Each four-byte length became a four-byte start code. Subtracting the first sample's file position gives the offset in the fragment buffer. A missing sample or an inconsistent local byte range returns `None`.
+
+For a decoder that can be busy, initialize [Feed](../exoplayer-amzn-2.10.6/blood/feed.blood) with the seek cursor. Call `load` with the original file and initialization. The feed holds one fragment at a time. Read the sample and bytes with `pending()`. If the decoder is busy, retry that picture. Call `submitted(sample.position)` once the decoder has accepted the bytes and the borrow has ended.
+
+The final submission frees that fragment for the next load. Keep a separate record of outstanding decoder outputs, including the decode-only flag. `End` means the input is exhausted. The decoder can still have pictures to return. Replace the feed on a seek and discard acknowledgments from the old request.
+
 ## Comparisons
 
 Record the base revision, APK digest, device API and ABI, inputs, expected count, observed count and command results. Compare the same scenario on both builds. A missing observation cannot pass. Plant one wrong result per check and require it to name the failure. Track [differences](differences.tsv) and fail on new discrepancies or stale exceptions. Never weaken a check.

@@ -15,6 +15,21 @@ pub struct Fragment {
     pub annex_b: std.bytes.Bytes
 }
 
+pub fn Fragment.picture(fragment: Fragment, i: u64) -> Option<[u8]> {
+    let .Some(sample) = fragment.samples.get_view(i) else { return .None }
+    let origin = fragment.samples[0].position
+    if origin < 0 || sample.position < origin || sample.length == 0 { return .None }
+    if i > 0 {
+        let prev = fragment.samples[i - 1]
+        if prev.position < origin || prev.position >= sample.position { return .None }
+        if (sample.position - prev.position).to_u64() != prev.length { return .None }
+    }
+    let limit = origin.checked_add(fragment.annex_b.len().to_i64()) ?? -1
+    let end = if i + 1 < fragment.samples.len() { fragment.samples[i + 1].position } else { limit }
+    if end > limit || end <= sample.position || (end - sample.position).to_u64() != sample.length { return .None }
+    .Some(fragment.annex_b.view_range((sample.position - origin).to_u64(), (end - origin).to_u64()))
+}
+
 priv fn box_body(mut r: std.bytes.Reader, name: str) -> Option<[u8]> {
     let size = (r.u32_be() ?? 0).to_u64()
     let .Some(kind) = r.take(4) else { return .None }

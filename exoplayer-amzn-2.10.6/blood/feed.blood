@@ -1,0 +1,47 @@
+namespace sidx
+
+pub struct Feed {
+    priv cursor: Cursor
+    priv current: Fragment
+    priv i: u64
+}
+
+@derive(Copy)
+pub enum Load {
+    Loaded(u64, Segment, u64),
+    Pending,
+    End,
+    Truncated,
+    Invalid,
+}
+
+pub fn Feed.new(cursor: Cursor) -> Feed {
+    Feed { cursor, current: Fragment { samples: [], annex_b: std.bytes.Bytes.new() }, i: 0 }
+}
+
+pub fn Feed.load(mut feed: Feed, data: [u8], init: Initialization) -> Load {
+    if !feed.current.samples.is_empty() { return .Pending }
+    let result = feed.cursor.next(data, init.index, init.track_id, init.timescale)
+    match move result {
+        .Loaded(number, segment, batch) => {
+            feed.current = move batch
+            .Loaded(number, segment, feed.current.samples.len())
+        },
+        .End => .End,
+        .Truncated => .Truncated,
+        .Invalid => .Invalid,
+    }
+}
+
+pub fn Feed.pending(feed: Feed) -> Option<(Sample, [u8])> {
+    let .Some(bytes) = feed.current.picture(feed.i) else { return .None }
+    .Some((feed.current.samples[feed.i], bytes))
+}
+
+pub fn Feed.submitted(mut feed: Feed, position: i64) -> bool {
+    let .Some(sample) = feed.current.samples.get_view(feed.i) else { return false }
+    if sample.position != position { return false }
+    feed.i += 1
+    if feed.i == feed.current.samples.len() { feed = Feed.new(feed.cursor) }
+    true
+}
