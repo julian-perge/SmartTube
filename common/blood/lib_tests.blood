@@ -64,6 +64,36 @@ test "disabled, missing player and adjacent keys never read duration" {
     assert player.calls.is_empty()
 }
 
+test "missing and trailing empty seek fields default to enabled" {
+    assert enabled_from_player_data("")
+    assert enabled_from_player_data(" ")
+    assert enabled_from_player_data("false")
+    assert enabled_from_player_data(std.text.repeat("%OB%", 43))
+    assert enabled_from_player_data(std.text.repeat("%OB%", 47))
+    assert enabled_from_player_data(std.text.repeat("false%ob%", 44))
+}
+
+test "only true ignoring case enables an explicit seek field" {
+    let prefix = std.text.repeat("false%OB%", 43)
+    assert enabled_from_player_data("${prefix}TrUe%OB%")
+    assert enabled_from_player_data("${prefix}true%OB%false")
+    for value in ["false", "null", "1", "yes", " true", "true ", " ", "trué", "false%OB%true", "%OB%%OB% "] {
+        assert !enabled_from_player_data("$prefix$value")
+    }
+    let channels = std.text.repeat("channel,", 16384)
+    assert !enabled_from_player_data("${prefix}%OB%$channels")
+    assert enabled_from_player_data("${prefix}TRUE%OB%$channels")
+}
+
+test "a later field keeps an empty seek setting present and prevents the duration read" {
+    let prefix = std.text.repeat("null%OB%", 43)
+    let player = Recorder { present: true, first: 100000, second: 100000, calls: "" }
+    assert !handle_down(mut player, enabled_from_player_data("${prefix}%OB%next"), 10)
+    assert player.calls.is_empty()
+    assert handle_down(mut player, enabled_from_player_data("${prefix}%OB%"), 10)
+    assert player.calls == " read read set=30000 notify=30000 show=30000"
+}
+
 test "TV glue forwards only a down after an up" {
     assert single_down(.Up, .Down)
     assert !single_down(.Down, .Down)
