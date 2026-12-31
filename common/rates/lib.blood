@@ -2,6 +2,16 @@ namespace rates
 
 priv const DECIMAL: Option<regex.Matcher> = (try regex.Matcher.compile(r"[-+]?\p{Nd}*\.?\p{Nd}+", regex.CompileOptions {})).ok()
 
+priv fn unicode_16_digit_missing_in_icu_72(code: u32) -> bool {
+    (code >= 0x10D40 && code <= 0x10D49) ||
+    (code >= 0x116D0 && code <= 0x116E3) ||
+    (code >= 0x11BF0 && code <= 0x11BF9) ||
+    (code >= 0x16130 && code <= 0x16139) ||
+    (code >= 0x16D70 && code <= 0x16D79) ||
+    (code >= 0x1CCF0 && code <= 0x1CCF9) ||
+    (code >= 0x1E5F1 && code <= 0x1E5FA)
+}
+
 pub struct Reader {
     decimal: regex.Matcher
 }
@@ -12,6 +22,9 @@ pub fn Reader.new() -> Option<Reader> {
 }
 
 pub fn Reader.numeric(reader: Reader, token: str) -> bool {
+    for digit in token.chars() {
+        if unicode_16_digit_missing_in_icu_72(digit) { return false }
+    }
     reader.decimal.matches(token)
 }
 
@@ -96,6 +109,31 @@ test "errors on outer or nested conversion retain raw bytes even with modes disa
         let .Some(retained) = record else { assert false; return }
         assert retained.raw == raw
     }
+}
+
+test "ICU 72 numeric rejection defaults saved speeds in each field" {
+    let .Some(reader) = Reader.new() else { assert false; return }
+    let defaults: u64 = 0
+    for (index, token) in [(15u64, "+\u{10D43}"), (15, "-1.\u{116D3}"), (48, "-.\u{10D43}"),
+                           (48, "\u{116D3}1"), (57, "1\u{10D43}.2"), (57, "+\u{116D3}.5")] {
+        let fields = Vec.filled(58, "false")
+        fields[21] = "true"
+        fields[15] = "1.5"
+        fields[48] = "1.25"
+        fields[56] = "true"
+        fields[index] = if index == 57 { "A&vi;${token}" } else { token.clone() }
+        let raw = std.text.join(fields, "%OB%")
+        if (try reader.decode(.Some(number_seek.PlayerRecord.parse(raw)))) is .Ok(decoded) {
+            let current = if index == 15 { 1.0 } else { 1.5 }
+            let last = if index == 48 { 1.0 } else { 1.25 }
+            let named = if index == 57 { -1.0 } else { 1.0 }
+            assert decoded.state.get_speed(.None) == current
+            assert decoded.state.last_speed() == last
+            assert decoded.state.get_speed(.Some("A")) == named
+            defaults += 1
+        }
+    }
+    assert defaults == 6
 }
 
 test "missing channel flag differs from explicit empty" {
