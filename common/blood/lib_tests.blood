@@ -133,3 +133,46 @@ test "the platform callbacks can use services in dispatch order" {
         assert calls == " read read set=30000 notify=30000 show=30000"
     }
 }
+
+test "a mapped key up uses the last mapped check even across different keys" {
+    let mapping = DigitMapping { speed: false, checked: false }
+    assert translate_digit(mut mapping, 67, .Up, true) == .Forward(67)
+    assert translate_digit(mut mapping, 10, .Down, true) == .Forward(10)
+    assert !mapping.checked
+    assert translate_digit(mut mapping, 67, .Down, false) == .Forward(7)
+    assert translate_digit(mut mapping, 67, .Up, false) == .Forward(7)
+    apply_digits(mut mapping, true)
+    assert translate_digit(mut mapping, 8, .Up, true) is .Consume
+    mapping.checked = false
+    assert translate_digit(mut mapping, 10, .Up, true) == .Forward(10)
+    assert translate_digit(mut mapping, 10, .Other, true) is .Consume
+    assert translate_digit(mut mapping, 67, .Up, true) == .Forward(7)
+}
+
+test "speed digits consume repeats and persist on the same translator" {
+    let mapping = DigitMapping { speed: false, checked: false }
+    apply_digits(mut mapping, true)
+    apply_digits(mut mapping, false)
+    assert translate_digit(mut mapping, 10, .Down, true) is .SpeedUp
+    assert translate_digit(mut mapping, 10, .Down, true) is .SpeedUp
+    assert translate_digit(mut mapping, 8, .Down, true) is .SpeedDown
+    assert translate_digit(mut mapping, 10, .Down, false) is .Consume
+    assert translate_digit(mut mapping, 8, .Up, false) is .Consume
+    assert translate_digit(mut mapping, 9, .Down, true) == .Forward(9)
+    let fresh = DigitMapping { speed: false, checked: false }
+    apply_digits(mut fresh, false)
+    assert translate_digit(mut fresh, 10, .Down, true) == .Forward(10)
+}
+
+test "delete translates to digit zero before the number seek setting is checked" {
+    let mapping = DigitMapping { speed: true, checked: false }
+    let player = Recorder { present: true, first: 100000, second: 100000, calls: "" }
+    let key = translate_digit(mut mapping, 67, .Down, true)
+    assert key == .Forward(7)
+    if key is .Forward(code) {
+        assert !handle_down(mut player, false, code)
+        assert player.calls.is_empty()
+        assert handle_down(mut player, true, code)
+        assert player.calls == " read read set=0 notify=0 show=0"
+    }
+}

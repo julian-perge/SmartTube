@@ -1,5 +1,11 @@
 namespace number_seek
 
+priv const KEYCODE_0: i32 = 7
+priv const KEYCODE_1: i32 = 8
+priv const KEYCODE_3: i32 = 10
+priv const KEYCODE_9: i32 = 16
+priv const KEYCODE_DEL: i32 = 67
+
 pub trait Player {
     fn available(p: Self) -> bool;
     fn duration_ms(mut p: Self) -> i64;
@@ -32,10 +38,10 @@ pub fn handle_with<P>(mut player: P, enabled: bool, key_code: i32,
     set_position_ms: (mut P, i64) -> (),
     seek_position_changed: (mut P, i64) -> (),
     show_time: (mut P, i64) -> ()) -> bool {
-    if !enabled || key_code < 7 || key_code > 16 || !available(player) || duration_ms(mut player) <= 0 {
+    if !enabled || key_code < KEYCODE_0 || key_code > KEYCODE_9 || !available(player) || duration_ms(mut player) <= 0 {
         return false
     }
-    let fraction: f32 = (key_code - 7).to_f32() / 10.0
+    let fraction: f32 = (key_code - KEYCODE_0).to_f32() / 10.0
     let ms = (duration_ms(mut player).to_f32() * fraction).to_i64()
     set_position_ms(mut player, ms)
     seek_position_changed(mut player, ms)
@@ -52,4 +58,35 @@ pub enum KeyAction {
 
 pub fn single_down(previous: KeyAction, current: KeyAction) -> bool {
     previous is .Up && current is .Down
+}
+
+@derive(Copy)
+pub struct DigitMapping {
+    pub speed: bool
+    pub checked: bool
+}
+
+@derive(Copy, std.Eq)
+pub enum Translation {
+    Forward(i32)
+    Consume
+    SpeedUp
+    SpeedDown
+}
+
+pub fn apply_digits(mut mapping: DigitMapping, remap_speed: bool) {
+    mapping.speed = mapping.speed || remap_speed
+}
+
+pub fn translate_digit(mut mapping: DigitMapping, code: i32, action: KeyAction, has_view: bool) -> Translation {
+    let speed = mapping.speed && (code == KEYCODE_3 || code == KEYCODE_1)
+    if !speed && code != KEYCODE_DEL { return .Forward(code) }
+    if action is .Up {
+        if !mapping.checked { return .Forward(code) }
+    } else {
+        mapping.checked = true
+    }
+    if !speed { return .Forward(KEYCODE_0) }
+    if !has_view || !(action is .Down) { return .Consume }
+    if code == KEYCODE_3 { .SpeedUp } else { .SpeedDown }
 }
