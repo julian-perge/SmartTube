@@ -1,0 +1,61 @@
+namespace tv
+
+priv fn field(data: str, label: str) -> str fails { Invalid } {
+    let value = ""
+    for line in data.lines() {
+        let clean = line.trim()
+        if clean.starts_with(label) {
+            require(value.is_empty(), "repeated $label")?
+            value = clean[label.len()..clean.len()].trim()
+            require(!value.is_empty(), "empty $label")?
+        }
+    }
+    require(!value.is_empty(), "missing $label")?
+    value
+}
+
+priv fn count(raw: str, label: str) -> u64 fails { Invalid } {
+    let n = std.num.parse_u64(raw) catch { _ => fail Invalid { reason: "invalid $label" } }
+    require("$n" == raw, "invalid $label")?
+    n
+}
+
+priv fn launch_times(data: str) -> str fails { Invalid } {
+    require(field(data, "Status:")? == "ok" && field(data, "LaunchState:")? == "COLD" &&
+        field(data, "Activity:")? == "$APP/$UI.browse.BrowseActivity", "expected cold Browse launch")?
+    let total = count(field(data, "TotalTime:")?, "TotalTime")?
+    let wait = count(field(data, "WaitTime:")?, "WaitTime")?
+    require(total > 0 && wait >= total, "invalid launch times")?
+    "cold Browse total_ms=$total wait_ms=$wait"
+}
+
+priv fn foreground(window: str) fails { Invalid } {
+    let parts = window.split(" ")
+    require(parts.len() == 3 && parts[0].starts_with("mCurrentFocus=Window{") &&
+        parts[0].len() > "mCurrentFocus=Window{".len() && parts[1] == "u0" &&
+        parts[2] == "$APP/$UI.browse.BrowseActivity}", "Browse lost foreground")?
+}
+
+priv fn percentile(data: str, name: str) -> u64 fails { Invalid } {
+    let raw = field(data, "$name percentile:")?
+    count(std.text.strip_suffix(raw, "ms") ?? "", name)?
+}
+
+priv fn metrics(memory: str, frames: str) -> str fails { Invalid } {
+    let identity = field(memory, "** MEMINFO in pid ")?
+    let pid = count(identity.split(" ")[0], "pid")?
+    require(pid > 0 && identity == "$pid [$APP] **" &&
+        field(frames, "** Graphics info for pid ")? == identity, "wrong package or process")?
+    let totals = field(memory, "TOTAL PSS:")?.split("TOTAL RSS:")
+    require(totals.len() == 2, "missing RSS")?
+    let pss = count(totals[0].trim(), "PSS")?
+    let rss = count(totals[1].trim().split(" ")[0], "RSS")?
+    require(pss > 0 && rss >= pss, "invalid memory")?
+    let summary = frames.split("Profile data in ms:")[0]
+    let rendered = count(field(summary, "Total frames rendered:")?, "rendered")?
+    let janky = count(field(summary, "Janky frames:")?.split(" ")[0], "janky")?
+    let median = percentile(summary, "50th")?
+    let high = percentile(summary, "95th")?
+    require(rendered > 0 && janky <= rendered && median > 0 && high >= median, "invalid frame stats")?
+    "pss_KiB=$pss rss_KiB=$rss janky=$janky/$rendered p50_ms=$median p95_ms=$high"
+}

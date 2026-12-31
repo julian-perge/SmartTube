@@ -34,6 +34,15 @@ jobs:
           blood test
           blood build -o "$RUNNER_TEMP/reference"
 
+      - name: Check TV capture and replay with simulated services
+        working-directory: tools/tv
+        run: |
+          blood pkg fetch
+          blood check
+          blood lint
+          blood test
+          blood build -o "$RUNNER_TEMP/tv"
+
       - name: Prepare the Android SDK
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;30.0.3" "build-tools;34.0.0"'
 

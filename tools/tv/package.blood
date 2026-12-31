@@ -1,0 +1,1 @@
+Package { name: "tv", entry: "tv.main", deps: [Dep { name: "xml", source: .Blood }] }

@@ -1,1 +1,2 @@
 scenario	variant	abi	api	reference	observed	reason	evidence
+MAIN after process death	instrumented F-Droid debug vs local Blood media probe	arm64-v8a	34	Browse	Autoplay	The probe has one fixture and no Browse route	STATUS.md#blood-port-status

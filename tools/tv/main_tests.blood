@@ -1,0 +1,118 @@
+namespace tv
+
+priv fn dump(index: str, bounds: str) -> str {
+    "<hierarchy><node class=\"android.widget.FrameLayout\" package=\"$APP\" focused=\"true\" index=\"$index\" bounds=\"$bounds\"/></hierarchy>"
+}
+
+test "Right requires the second focused card and a complete tree" {
+    let second = dump("1", SECOND)
+    check_focus(second, "1", SECOND)?
+    for bad in [
+        second.replace("node ", "node text=\"&unknown;\" "),
+        dump("0", SECOND), dump("1", FIRST), "$second$second",
+        second.replace("</hierarchy>", "</node>"), second.replace("focused", "unfocused"),
+        second.replace(APP, "launcher"), second.replace("/>", " focused=\"true\"/>"),
+    ] {
+        assert (try check_focus(bad, "1", SECOND)).is_err()
+    }
+}
+
+priv const SHA: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+priv const PROFILE: str = "Example\n34\narm64-v8a\nfeature:android.software.leanback_only\n1\nPhysical size: 1920x1080\nPhysical density: 320"
+priv const MEMORY: str = "** MEMINFO in pid 10 [$APP] **\nTOTAL PSS: 123  TOTAL RSS: 234"
+priv const FRAMES: str = "** Graphics info for pid 10 [$APP] **\nTotal frames rendered: 10\nJanky frames: 0 (0%)\n50th percentile: 5ms\n95th percentile: 15ms"
+
+test "nonempty process summary and matching pid are required" {
+    assert metrics(MEMORY, FRAMES)?.contains("janky=0/10")
+    for bad in ["", FRAMES.replace("pid 10", "pid 11"), FRAMES.replace("10\nJanky", "0\nJanky"), FRAMES.replace("95th", "90th"), FRAMES.replace("0 (", "11 ("), "$FRAMES\n$FRAMES"] {
+        assert (try metrics(MEMORY, bad)).is_err()
+    }
+    assert (try metrics("", FRAMES)).is_err()
+}
+
+test "CLI refuses implicit targeting, personal serials and empty adb replies" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test, std.sys.Stdio.Null } {
+        assert main() == 2
+        for arg in ["capture", "trial", "emulator-5554", "Example", SHA, "/sdk/adb"] {
+            std.sys.Env.Test.push_arg(arg)
+        }
+        assert main() == 1
+        assert !std.sys.Fs.exists("trial/launch")?
+        assert !std.sys.Fs.exists("trial/input")?
+        assert (try arguments(["capture", "trial", "phone", "Example", SHA, "/sdk/adb"])).is_err()
+        assert (try arguments(["capture", "trial", "emulator-5554", "Example", SHA, "adb"])).is_err()
+    }
+}
+
+test "replay requires every observation and rejects stale or foreign records" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test, std.sys.Stdio.Null } {
+        for arg in ["replay", "trial", "emulator-5554", "Example", SHA] { std.sys.Env.Test.push_arg(arg) }
+        let activity = "$APP/$UI.browse.BrowseActivity"
+        let window = "mCurrentFocus=Window{abc u0 $activity}"
+        let launch = "Status: ok\nLaunchState: COLD\nActivity: $activity\nTotalTime: 12\nWaitTime: 13"
+        std.sys.Fs.create_dir("trial")?
+        let records = [
+            ("serial", "emulator-5554", "emulator-5556"),
+            ("profile", PROFILE, PROFILE.replace("leanback_only", "leanback")),
+            ("package", "$APP/$UI.main.SplashActivity", "other"),
+            ("digest", "$SHA  -", "wrong"),
+            ("launch", launch.clone(), launch.replace("COLD", "WARM")),
+            ("window", window.clone(), "$window extra"),
+            ("memory", MEMORY, ""),
+            ("frames", FRAMES, ""),
+            ("before.xml", dump("0", FIRST), dump("1", SECOND)),
+            ("ready", window.clone(), "launcher"),
+            ("input", "DPAD_RIGHT", "DPAD_LEFT"),
+            ("after.xml", dump("1", SECOND), dump("0", FIRST)),
+            ("final", window.clone(), "launcher"),
+        ]
+        for record in records {
+            assert main() == 1
+            std.sys.write_text("trial/${record.0}", record.1)?
+        }
+        assert main() == 0
+        std.sys.write_text("trial/memory", "$MEMORY\n\u{fffd}")?
+        assert main() == 1
+        std.sys.write_text("trial/memory", MEMORY)?
+        for record in records {
+            std.sys.write_text("trial/${record.0}", record.2)?
+            assert main() == 1
+            std.sys.write_text("trial/${record.0}", record.1)?
+        }
+        assert main() == 0
+    }
+}
+
+priv layer Preflight(move profile: str, move digest: str): std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if cmd.program != "/sdk/adb" || cmd.args[0] != "-s" || cmd.args[1] != "emulator-5554" {
+            fail std.sys.io(.Other { code: 1 }, "target")
+        }
+        let words = std.text.join(cmd.args, " ")
+        let result = if words.ends_with("get-serialno") { "emulator-5554" }
+            else if words.contains("getprop") { profile.clone() }
+            else if words.contains("resolve-activity") { "$APP/$UI.main.SplashActivity" }
+            else if words.contains("sha256sum") { "$digest  -" }
+            else { "unexpected action" }
+        std.sys.Output { status: .Code(0), stdout: result, stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { fail std.sys.io(.NotFound, "") }
+    fn pid() -> u32 { 1 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } { fail std.os.Errno { code: std.os.ESRCH } }
+    fn ignore_sigpipe() {}
+    fn exit(_code: u8) {}
+}
+
+test "profile and hash mismatches stop before launch or input" {
+    for profile in [PROFILE, PROFILE.replace("34", "33"), PROFILE.replace("arm64-v8a", "x86"), PROFILE.replace("Example", "Other"), PROFILE.replace("leanback_only", "leanback")] {
+        provide { std.sys.MemFs, Preflight(profile.clone(), "wrong") } {
+            let trial = arguments(["capture", "trial", "emulator-5554", "Example", SHA, "/sdk/adb"])?
+            let result = drive(trial) catch { Invalid { reason } => reason, std.sys.IoError { .. } => "io" }
+            assert result == (if profile == PROFILE { "wrong installed digest" } else { "wrong TV profile or incomplete boot" })
+            assert std.sys.Fs.exists("trial/profile")?
+            assert std.sys.Fs.exists("trial/digest")? == (profile == PROFILE)
+            assert !std.sys.Fs.exists("trial/launch")?
+            assert !std.sys.Fs.exists("trial/input")?
+        }
+    }
+}
