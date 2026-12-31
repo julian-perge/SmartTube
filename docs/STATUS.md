@@ -40,6 +40,7 @@ The [plan](plan.md) starts with SmartTube 33.07 at `a4e27f4b`. M0 and M1 are ope
 | [Search item types](plan.md#search-titles) | Blood matched the original converter and Kotlin adapter on the type and title of 405 synthetic items. Swapping channel and playlist priority changed 25 types and no titles. |
 | [Numbers and booleans in titles](plan.md#search-titles) | The original converter turned these values into strings. The selectors now preserve number spelling and lowercase booleans. Rejection of malformed responses and oversized numbers remains open. |
 | [DASH format selection](plan.md#dash-format-selection) | The offline selector orders one video or audio set at a time. The original parser still builds manifests and the player still selects tracks. |
+| [Finite DASH indexes](plan.md#finite-dash-indexes) | Blood matched 59 lookups and 27 start and duration pairs for fixed templates and expanded timelines. The comparison excludes XML parsing and live updates. |
 | [Frame release times](plan.md#computing-release-times) | The offline clock computes a release time with or without a supplied refresh sample. The player still uses the original helper. Missing and late pictures remain open. |
 | TV search | On API 34 the original provider started without the launcher. Two DEX-free controls failed. One lacked the declared class and the stock suggestions provider lacked its required configuration. |
 

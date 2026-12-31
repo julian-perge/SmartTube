@@ -26,12 +26,20 @@ pub fn Index.previous(index: Index, request_us: i64) -> u64 {
 }
 
 priv fn micros(ticks: i64, scale: i64) -> i64 {
+    checked_micros(ticks, scale) ?? -1
+}
+
+priv fn checked_micros(ticks: i64, scale: i64) -> Option<i64> {
     let unit: i64 = 1000000
-    if scale % unit == 0 { return ticks / (scale / unit) }
-    if unit % scale == 0 { return ticks.checked_mul(unit / scale) ?? -1 }
+    if scale <= 0 { return .None }
+    if scale % unit == 0 { return .Some(ticks / (scale / unit)) }
+    if unit % scale == 0 {
+        let scaled = ticks.checked_mul(unit / scale) ?? return .None
+        return .Some(scaled)
+    }
     let scaled = ticks.to_f64() * (unit.to_f64() / scale.to_f64())
-    if scaled >= std.i64.MAX.to_f64() { return -1 }
-    scaled.to_i64()
+    if scaled < std.i64.MIN.to_f64() || scaled >= std.i64.MAX.to_f64() { return .None }
+    .Some(scaled.to_i64())
 }
 
 pub fn parse(data: [u8], box_start: i64) -> Option<Index> {

@@ -1,0 +1,108 @@
+namespace sidx
+
+@derive(Copy)
+pub struct DashSegment {
+    pub start_us: i64
+    pub duration_us: i64
+}
+
+@derive(Copy)
+pub struct DashTimelineEntry {
+    pub start_ticks: i64
+    pub duration_ticks: i64
+}
+
+priv enum DashSegments {
+    Fixed { scale: i64, duration_ticks: i64, duration_us: i64, last_duration_us: i64 },
+    Timeline { segments: Vec<DashSegment> },
+}
+
+pub struct DashIndex {
+    priv first: i64
+    priv count: i64
+    priv offset_us: i64
+    priv entries: DashSegments
+}
+
+pub fn DashIndex.fixed(
+    scale: i64, offset_ticks: i64, first: i64, period_us: i64, duration_ticks: i64, end: Option<i64>,
+) -> Option<DashIndex> {
+    if first < 0 || period_us < 0 || scale <= 0 || duration_ticks <= 0 { return .None }
+    let .Some(offset_us) = checked_micros(offset_ticks, scale) else { return .None }
+    let duration_us = (duration_ticks.checked_mul(1000000) ?? return .None) / scale
+    if duration_us == 0 { return .None }
+    let count = if end is .Some(last) {
+        if last < first || last - first >= std.i32.MAX.to_i64() { return .None }
+        last - first + 1
+    } else if period_us == 0 {
+        0
+    } else {
+        1 + (period_us - 1) / duration_us
+    }
+    let last_index = std.num.max(count - 1, 0)
+    if count > std.i32.MAX.to_i64() || last_index > std.i64.MAX - first { return .None }
+    let last_ticks = last_index.checked_mul(duration_ticks) ?? return .None
+    let .Some(last_start_us) = checked_micros(last_ticks, scale) else { return .None }
+    if last_start_us > period_us { return .None }
+    .Some(DashIndex {
+        first, count, offset_us,
+        entries: .Fixed { scale, duration_ticks, duration_us, last_duration_us: period_us - last_start_us },
+    })
+}
+
+pub fn DashIndex.timeline(
+    scale: i64, offset_ticks: i64, first: i64, timeline: [DashTimelineEntry],
+) -> Option<DashIndex> {
+    if first < 0 || scale <= 0 || timeline.len > std.i32.MAX.to_u64() { return .None }
+    let count = timeline.len.to_i64()
+    if count - 1 > std.i64.MAX - first { return .None }
+    let .Some(offset_us) = checked_micros(offset_ticks, scale) else { return .None }
+    let segments = Vec.with_capacity<DashSegment>(timeline.len)
+    let previous_ticks = std.i64.MIN
+    for entry in timeline {
+        if entry.duration_ticks <= 0 || entry.start_ticks < previous_ticks { return .None }
+        let ticks = entry.start_ticks.checked_sub(offset_ticks) ?? return .None
+        let .Some(start_us) = checked_micros(ticks, scale) else { return .None }
+        let duration_us = (entry.duration_ticks.checked_mul(1000000) ?? return .None) / scale
+        segments.push(DashSegment { start_us, duration_us })
+        previous_ticks = entry.start_ticks
+    }
+    .Some(DashIndex { first, count, offset_us, entries: .Timeline { segments } })
+}
+
+pub fn DashIndex.len(index: DashIndex) -> i64 { index.count }
+
+pub fn DashIndex.presentation_offset_us(index: DashIndex) -> i64 { index.offset_us }
+
+pub fn DashIndex.segment(index: DashIndex, number: i64) -> Option<DashSegment> {
+    if number < index.first { return .None }
+    let relative = number - index.first
+    if relative >= index.count { return .None }
+    match index.entries {
+        .Fixed { scale, duration_ticks, duration_us, last_duration_us } => {
+            let .Some(start_us) = checked_micros(relative * duration_ticks, scale) else { return .None }
+            let span = if relative == index.count - 1 { last_duration_us } else { duration_us }
+            .Some(DashSegment { start_us, duration_us: span })
+        },
+        .Timeline { segments } => segments.get_cloned(relative.to_u64()),
+    }
+}
+
+pub fn DashIndex.lookup(index: DashIndex, query_us: i64) -> i64 {
+    if index.count == 0 { return index.first }
+    match index.entries {
+        .Fixed { duration_us, .. } =>
+            index.first + std.num.clamp(query_us / duration_us, 0, index.count - 1),
+        .Timeline { segments } => {
+            let low: i64 = 0
+            let high = index.count - 1
+            while low <= high {
+                let mid = low + (high - low) / 2
+                let start_us = segments[mid.to_u64()].start_us
+                if query_us == start_us { return index.first + mid }
+                if query_us < start_us { high = mid - 1 } else { low = mid + 1 }
+            }
+            index.first + std.num.max(high, 0)
+        },
+    }
+}
