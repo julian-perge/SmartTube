@@ -49,7 +49,13 @@ Use the existing number-key seek case first. With number-key seeking enabled on 
 1. The [pull request job](../.github/workflows/reference.yml) runs the original seek test on JDK 11 and assembles the four F-Droid debug outputs on JDK 17. The [Blood verifier](../tools/reference/) requires one passing test and checks package identities. Removing that job leaves [the existing build](../.github/workflows/CI.yml) intact.
 2. Run the [Blood TV driver](../tools/tv/) with the [verification skill](../.agents/skills/verify-smarttube/SKILL.md). Require the installed digest and TV profile before sending keys. Compare launch, foreground, focus, frame and memory records. Replay the same focus dump twice to prove that stale focus fails. Keep raw captures outside Git. The driver can be removed without touching the app.
 3. Compare the installed players on the same silent H.264 clip. Keep an instrumented original separate from the unmodified package. Capture the measured duration, key consumption, requested seek, playback position and subsequent frames. Remove the test fixture without changing how ordinary links resolve.
-4. After these comparisons and independent review, isolate the first Blood decision in `common/`. Compare it with `PlayerUIController.handleNumKeys` before connecting it to input. Preserve the original float rounding. For a duration of 16,777,219 ms, key 3 requests 5,033,166 ms. Keep the original handler available until every target passes.
+4. Run `blood test` in [common/blood](../common/blood/) to check the first playback decision. The package has no production callers. Removing it and its workflow step leaves the original handler intact.
+
+## Number keys
+
+[VideoPlayerGlue](../smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/ui/playback/other/VideoPlayerGlue.java#L354) starts with the previous action set to Up. Call `single_down` for every action and remember the new action even when the filter rejects it. Only a Down following an Up reaches the controller. Use translated Android key codes. [PlayerKeyTranslator](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/misc/PlayerKeyTranslator.java) can map digits to other commands.
+
+[PlayerUIController.handleNumKeys](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/PlayerUIController.java#L767) reads duration twice. The first read must be positive. The second supplies the seek value. Key 3 on a 16,777,219 ms duration requests 5,033,166 ms after single-precision rounding. The controller sets the position, notifies the state controller and shows the time. The [Blood handler](../common/blood/lib.blood) returns whether it consumed the key separately from the signed position. Use `handle_with` for callbacks that need platform services.
 
 ## Comparisons
 
