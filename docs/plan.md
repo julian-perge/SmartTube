@@ -102,6 +102,14 @@ Retain the raw channel field alongside the named rates. [SpeedItem.fromString](.
 
 Only an unchanged speed edit without a channel returns `Silent`. A named edit returns `Notify` even when it repeats the same value. In channel mode, a rate within the original single-precision tolerance of 1.0 removes that channel's entry. Keep the notification separate from the eventual write. Java still decodes and saves the profile.
 
+## Search titles
+
+Pass a parsed shelf or item to [`shelf_title` or `item_title`](../common/search/lib.blood). Both functions borrow fields from `std.json.Value` and return an owned string when they find a title. A missing title permits another lookup. An empty title ends the search, including an empty array of text runs.
+
+For a shelf, [WatchNextHelper](../MediaServiceCore/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/next/v2/gen/WatchNextHelper.kt#L130) tries the shelf itself, its header and the header's avatar. For an item, [CommonHelper](../MediaServiceCore/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/common/models/gen/CommonHelper.kt#L294) checks video, music, tile, playlist, channel, radio, Shorts and regular lockup titles in that order. Choose the item type separately. A channel can determine the type while a video supplies the title.
+
+Compare the two selectors against the original converter and adapters offline. A previous signed-out search captured two shelves and 111 items. The comparison input omitted title sources, so all 113 titles still need a complete live comparison. Keep the original search path in place.
+
 ## MP4 segment index
 
 Run `blood test` in [exoplayer-amzn-2.10.6/blood](../exoplayer-amzn-2.10.6/blood/). The original player still handles playback. The reader and its CI step can be removed independently.

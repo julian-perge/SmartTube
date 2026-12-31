@@ -1,0 +1,85 @@
+namespace search
+
+priv fn field(parent: Option<view std.json.Value>, key: str) -> Option<view std.json.Value> {
+    let .Some(value) = parent else { return .None }
+    value.get_view(key)
+}
+
+priv fn text(source: Option<view std.json.Value>) -> Option<str> {
+    let .Some(value) = source else { return .None }
+    if value.get_view("runs") is .Some(runs) && runs.is_array() {
+        let joined = ""
+        for i in 0..runs.len() {
+            let .Some(run) = runs.at_view(i) else { continue }
+            if run.get_view("text") is .Some(label) && label.as_str_view() is .Some(part) {
+                joined.push(part)
+            } else if run.get_view("emoji") is .Some(emoji) {
+                if emoji.get_view("isCustomEmoji") is .Some(custom) && (custom.as_bool() ?? false) { continue }
+                if emoji.get_view("emojiId") is .Some(id) { joined.push(id.as_str() ?? "") }
+            }
+        }
+        return .Some(joined)
+    }
+    for key in ["simpleText", "content"] {
+        if value.get_view(key) is .Some(label) && label.as_str() is .Some(part) { return .Some(part) }
+    }
+    .None
+}
+
+pub fn shelf_title(shelf: std.json.Value) -> Option<str> {
+    let direct = text(shelf.get_view("title"))
+    if direct.is_some() { return direct }
+    let header = field(shelf.get_view("headerRenderer"), "shelfHeaderRenderer")
+    let secondary = text(field(header, "title"))
+    if secondary.is_some() { return secondary }
+    let avatar = field(field(header, "avatarLockup"), "avatarLockupRenderer")
+    text(field(avatar, "title"))
+}
+
+priv fn tile_title(tile: Option<view std.json.Value>) -> Option<str> {
+    let metadata = field(field(tile, "metadata"), "tileMetadataRenderer")
+    let primary = text(field(metadata, "title"))
+    if primary.is_some() { return primary }
+    let header = field(tile, "header")
+    if field(field(header, "tileHeaderRenderer"), "thumbnailOverlays") is .Some(overlays) {
+        for i in 0..overlays.len() {
+            let .Some(overlay) = overlays.at_view(i) else { continue }
+            let label = text(field(overlay.get_view("tileMetadataRenderer"), "title"))
+            if label.is_some() { return label }
+        }
+    }
+    let track = text(field(field(header, "trackTileHeaderRenderer"), "title"))
+    if track.is_some() { return track }
+    let menu = field(field(tile, "onLongPressCommand"), "showMenuCommand")
+    text(field(menu, "title"))
+}
+
+priv fn renderer(item: std.json.Value, keys: Vec<str>) -> Option<view std.json.Value> {
+    for key in keys {
+        if item.get_view(key) is .Some(entry) && entry.is_object() { return .Some(entry) }
+    }
+    .None
+}
+
+pub fn item_title(item: std.json.Value) -> Option<str> {
+    let video = renderer(item, ["gridVideoRenderer", "videoRenderer", "compactVideoRenderer"])
+    let title = text(field(video, "title"))
+    if title.is_some() { return title }
+    let headline = text(field(video, "headline"))
+    if headline.is_some() { return headline }
+    let music = text(field(item.get_view("tvMusicVideoRenderer"), "primaryText"))
+    if music.is_some() { return music }
+    let tile = tile_title(item.get_view("tileRenderer"))
+    if tile.is_some() { return tile }
+    let playlist = text(field(item.get_view("playlistRenderer"), "title"))
+    if playlist.is_some() { return playlist }
+    let channel = text(field(renderer(item, ["gridChannelRenderer", "compactChannelRenderer"]), "title"))
+    if channel.is_some() { return channel }
+    let radio = text(field(renderer(item, ["gridRadioRenderer", "compactRadioRenderer"]), "title"))
+    if radio.is_some() { return radio }
+    let overlay = field(item.get_view("shortsLockupViewModel"), "overlayMetadata")
+    let shorts = text(field(overlay, "primaryText"))
+    if shorts.is_some() { return shorts }
+    let metadata = field(item.get_view("lockupViewModel"), "metadata")
+    text(field(field(metadata, "lockupMetadataViewModel"), "title"))
+}

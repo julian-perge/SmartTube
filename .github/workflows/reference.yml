@@ -65,6 +65,17 @@ jobs:
           blood test --release
           blood test --engine vm
 
+      - name: Check the Blood search title selectors
+        working-directory: common/search
+        env:
+          BLOOD_NO_VERDICT_CACHE: '1'
+        run: |
+          blood check
+          blood lint
+          blood test
+          blood test --release
+          blood test --engine vm
+
       - name: Prepare the Android SDK
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;30.0.3" "build-tools;34.0.0"'
 
