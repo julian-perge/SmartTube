@@ -96,9 +96,13 @@ For `SpeedUp` or `SpeedDown`, pass the current playback speed and both list sett
 
 Run `blood pkg fetch` in `common` and check that `package.lock` stays unchanged. Run the frozen checks there for player controls, speed settings and search together.
 
-Create a [Reader](../common/rates/lib.blood) once. If setup returns `None`, the numeric matcher is unavailable. Pass the optional record from `read_player_data` to `Reader.decode`. Keep the record alongside the result. The result separates named channels from the unnamed entry, but only the record retains duplicate entries and their spelling.
+Create a [Reader](../common/rates/lib.blood) once. Use `Reader.new()` for the measured Android TV API 34 behavior or `Reader.api33()` for API 33. Neither constructor detects the platform. If setup returns `None`, the numeric matcher is unavailable. Pass the optional record from `read_player_data` to `Reader.decode`. Keep the record alongside the result. The result separates named channels from the unnamed entry, but only the record retains duplicate entries and their spelling.
 
 An invalid number defaults to 1 for the current and last rates or -1 inside a channel pair. A token that passes the numeric check can still fail conversion. On Android TV API 34, the original helper accepted `２`, `٢` and `२.५` as numeric and then threw. JDK 11 rejected all three at the numeric check. The reader reports `std.Malformed` on these inputs, even if the global flag would discard the current rate.
+
+The Unicode version matters. On Android TV API 34, the original helper rejected U+10D43 and U+116D3 at the numeric check. The first reader accepted both. Two x86 runs agreed on 1,161 inputs, including all 760 Unicode 16 decimal digits, their range neighbors and mixed tokens. The first 183 rows also matched the ARM64 capture.
+
+On Android TV API 33, the same inputs gave 22 different results. Its numeric check rejected U+11F50 through U+11F59 and U+1E4F0 through U+1E4F9, including two mixed tokens. API 34 accepted those digits and failed conversion. Compare each platform separately before restoring a profile.
 
 Pass the decoded settings to [`SpeedPreferences.restore`](../common/blood/speed_preferences.blood). [PlayerData](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerData.java#L782) restores the global, video and channel flags independently from fields 21, 29 and 56. Only the global flag keeps the current rate from field 15. Otherwise playback starts at 1.0. Keep the last rate from field 48 and the named rates from field 57. A mode edit selects one mode or turns all three off. It keeps the named rates.
 
