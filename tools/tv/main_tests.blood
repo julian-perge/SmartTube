@@ -148,7 +148,7 @@ priv fn player_log() -> str {
     let state = "playing=true handled=false"
     let tag = "I/MediaProbe( 1234): "
     let events: Vec<str> = [
-        "event_ns=1 kind=2 focus=0 ready=false duration=-1 position=-1 playing=false handled=false",
+        "event_ns=5 kind=2 focus=0 ready=false duration=-1 position=-1 playing=false handled=false",
         "prepared restore_ms=-1 paused=false focus=0", "call=start ms=0 mode=0 ok=1",
         "event_ns=10 ${sample}4200 $state",
         "input ns=11 kind=8 mods=0 focus=0 forward=true", "available=true", "read=100000", "read=100000",
@@ -172,6 +172,7 @@ test "one measured seek must land and keep the diagnostic process" {
         log.replace("notify=", "other="), log.replace("submitted=true", "submitted=false"),
         log.replace("result=1", "result=0"), log.replace("action=1", "action=0"),
         log.replace("input ns=11", "input ns=9"), log.replace("input ns=12", "input ns=15"),
+        log.replace("time_ns=11", "time_ns=1"),
         log.replace("result=1 time_ns=11", "result=1 time_ns=12"),
         log.replace("result=0 time_ns=11", "result=0 time_ns=13"),
         log.replace("position=30000", "position=29999"), log.replace("position=4200", "position=0"),
@@ -188,22 +189,49 @@ priv fn screen(red: u8, number: u64) -> str fails { image.Error } {
         let divisor = [100u64, 10, 1][column]
         let glyph = if number < divisor { 0 } else { COUNTER_DIGITS[(number / divisor) % 10] }
         for bit in 0..64 {
-            let x = 306 + column * 32 + 4 * (bit % 8)
-            let y = 90 + 4 * (bit / 8)
-            for c in 0..3 {
-                shot.pixels[(y * 1280 + x) * 4 + c] = if ((glyph >> (63 - bit)) & 1) == 1 { 255 } else { 0 }
+            let x = 304 + column * 32 + 4 * (bit % 8)
+            let y = 88 + 4 * (bit / 8)
+            let lit = ((glyph >> (63 - bit)) & 1) == 1
+            for dy in 0..4 {
+                for dx in 0..4 {
+                    let i = ((y + dy) * 1280 + x + dx) * 4
+                    for c in 0..3 { shot.pixels[i + c] = if lit { 255 } else { 0 } }
+                }
             }
         }
     }
-    let yellow: u64 = (40 * 1280 + 520) * 4
-    let blue: u64 = (40 * 1280 + 740) * 4
-    shot.pixels[yellow] = 255
-    shot.pixels[yellow + 1] = 255
-    shot.pixels[yellow + 2] = 0
-    shot.pixels[blue] = 0
-    shot.pixels[blue + 1] = 0
-    shot.pixels[blue + 2] = 255
+    for row in 0..8 {
+        let yellow = ((40 + 56 * row) * 1280 + 520) * 4
+        let blue = ((40 + 56 * row) * 1280 + 740) * 4
+        shot.pixels[yellow] = 255
+        shot.pixels[yellow + 1] = 255
+        shot.pixels[yellow + 2] = 0
+        shot.pixels[blue] = if row == 0 { 254 } else { 0 }
+        shot.pixels[blue + 1] = 2
+        shot.pixels[blue + 2] = 221
+    }
+    if number == 309 {
+        let corner: u64 = (90 * 1280 + 370) * 4
+        shot.pixels[corner] = 186
+        shot.pixels[corner + 1] = 77
+        shot.pixels[corner + 2] = 17
+    }
     std.enc.base64_str(image.png_encode(shot)?, .Standard)
+}
+
+test "a moving stripe and one bright pixel preserve the exact frame number" {
+    let png = std.enc.base64_decode_vec(screen(120, 309)?, .Standard)?
+    let shot = image.png_decode(png, image.Caps { max_pixels: 921600 }, .Libpng)?
+    assert color_bars(shot) == 7
+    assert video_frame(shot, 31117)? == 309
+    for y in 88..92 {
+        for x in 368..372 {
+            for c in 0..3 { shot.pixels[(y * 1280 + x) * 4 + c] = 255 }
+        }
+    }
+    assert (try video_frame(shot, 31117)).is_err()
+    for row in 1..8 { shot.pixels[((40 + 56 * row) * 1280 + 740) * 4] = 254 }
+    assert color_bars(shot) == 0
 }
 
 test "offline player replay needs distinct frames and continued playback" {

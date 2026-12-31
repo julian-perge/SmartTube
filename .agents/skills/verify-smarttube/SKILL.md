@@ -29,7 +29,10 @@ Keep the APK and AVD outside Git. Set ANDROID_HOME and ANDROID_AVD_HOME to their
 ADB="$ANDROID_HOME/platform-tools/adb"
 SERIAL="emulator-$PORT"
 SHA=$(shasum -a 256 "$APK" | cut -d' ' -f1)
-lsof -nP -iTCP:"$PORT" -iTCP:"$((PORT+1))" -sTCP:LISTEN
+if lsof -nP -iTCP:"$PORT" -iTCP:"$((PORT+1))" -sTCP:LISTEN; then
+    echo "Emulator port occupied" >&2
+    exit 1
+fi
 ```
 
 Start only the reserved AVD.
@@ -46,6 +49,7 @@ Check both loopback listeners belong to OWNER and inspect its command before any
 ```sh
 lsof -nP -iTCP:"$PORT" -iTCP:"$((PORT+1))" -sTCP:LISTEN
 ps -p "$OWNER" -o command
+"$ADB" -s "$SERIAL" wait-for-device
 "$ADB" -s "$SERIAL" get-serialno
 "$ADB" -s "$SERIAL" emu avd name
 "$ADB" -s "$SERIAL" shell getprop sys.boot_completed
@@ -100,9 +104,12 @@ The driver verifies the target, launcher and installed hash before cold launch. 
 
 Keep before.b64, after.b64 and later.b64 private. Each holds one base64 PNG. The driver reads the testsrc2 counter at 10 frames per second. The first frame must be 10 through 99. The next must be at least 300 and the last must advance by at least ten frames. Allow up to one second between the visible counter and the following position sample. Each pair must also differ in the counter and moving pattern above the toast. Verify the toast visually.
 
-The counter reader uses the first eight rows of each digit in the 320x180 source, scaled four times on this TV profile. To check the ten digit masks in `tools/tv/playback.blood`, read the rightmost digit on frames 300 through 309 of the same silent clip. Each output line represents one digit, starting at zero.
+The moving stripe can cover a sample. Each color bar must match at least five of eight points. The counter reader uses the first eight rows of each digit in the 320x180 source, scaled four times on this TV profile. It averages the four center pixels of each source cell and requires an exact digit. The raw key times must fall between launch and dispatch.
+
+Inspect the toast in `after.png`. To check the ten digit masks in `tools/tv/playback.blood`, read the rightmost digit on frames 300 through 309 of the same silent clip. Each output line represents one digit, starting at zero.
 
 ```sh
+openssl base64 -d -A -in "$RUN/player/after.b64" -out "$RUN/after.png"
 unzip -p "$APK" assets/silent100seconds.mp4 >"$RUN/clip.mp4"
 ffmpeg -loglevel error -ss 30 -i "$RUN/clip.mp4" -frames:v 10 -vf 'crop=8:8:92:22,format=gray,lut=y=if(gte(val\,100)\,255\,0),format=monob' -f rawvideo - | xxd -p -c8
 ```
