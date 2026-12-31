@@ -1,4 +1,5 @@
 scenario	variant	abi	api	reference	observed	reason	evidence
+Distinct video IDs tied with no left codec	Offline video comparison	host	JVM	Java throws NullPointerException	Blood returns MissingLeftVideoCodec	The Java bitrate check calls equals on the missing codec name	plan.md#video-track-comparisons
 Object or array in a title string field	Offline search conversion	host	JVM	Gson rejected the response	The selector could return another title or no title	The selector receives parsed values and cannot reject the response	plan.md#search-titles
 Oversized number in a title	Offline search conversion	host	JVM	Gson rejected 1024 consecutive nines	The Blood parser retained the token	The two number scanners accept different inputs	plan.md#search-titles
 Kawi and Nag Mundari digits in saved speeds	Original Helpers on two Android TV images	x86	33 and 34	API 33 returned defaults on 20 digits and two mixed values	API 34 threw on conversion	Only the API 34 numeric check accepted these digits	plan.md#speed-settings

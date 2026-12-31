@@ -160,6 +160,14 @@ At each query, `cues_at` returns positioned cues in input order, then joins the 
 
 Duration subtraction must fit a signed 64-bit integer. The original calculation can wrap on extreme timestamps. Blood reports overflow for those inputs.
 
+## Video track comparisons
+
+Use [video_bounds](../common/blood/video_track.blood) to check one candidate against a saved format or a preset with no ID. The results Outside, Exact and Within correspond to -1, 0 and 1 in the original selector. Supply the alternate preset and AVC preference flags explicitly.
+
+Use compare_video to rank two formats. Equal IDs return zero even when the resolutions differ. For distinct IDs, HDR, frame rate and resolution contribute three, two and one point respectively. A tie with the same short codec name uses the signed bitrate difference. A missing left codec at that step raises MissingLeftVideoCodec. Keep the failure separate from a tie or an empty selection.
+
+The offline comparison covers ASCII IDs and codecs, ordinary video dimensions or -1 for unknown, and finite frame rates. Keep the original player for device filtering, group traversal, overrides and playback. Remove the two video_track Blood files together to undo the comparison.
+
 ## DASH format selection
 
 For an ordinary on-demand stream, [select_dash_formats](../exoplayer-amzn-2.10.6/blood/formats.blood) returns the original input indices for one MP4 or WebM video or audio set. Pass the extracted codec string, numeric tag and nonnegative height and bitrate. Set `has_url` for any non-null URL, including an empty string. Formats without a URL or a tag above 50 are skipped.
