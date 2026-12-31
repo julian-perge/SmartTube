@@ -1,0 +1,184 @@
+namespace tv
+
+priv const PROBE: str = "dev.local.seekprobe"
+priv const PLAYER: str = "$PROBE/android.app.NativeActivity"
+
+priv fn timestamp(line: str, prefix: str, suffix: str) -> u64 fails { Invalid } {
+    let rest = std.text.strip_prefix(line, prefix) ?? ""
+    let n = count(std.text.strip_suffix(rest, suffix) ?? "", prefix)?
+    require(n > 0, "missing timestamp")?
+    n
+}
+
+priv fn dispatch(lines: Vec<str>) fails { Invalid } {
+    require(lines.len() == 13, "expected one digit down and up")?
+    let down = timestamp(lines[0], "input ns=", " kind=8 mods=0 focus=0 forward=true")?
+    let up = timestamp(lines[10], "input ns=", " kind=18 mods=0 focus=0 forward=false")?
+    require(up >= down && lines[1] == "available=true" && lines[2] == "read=100000" && lines[3] == lines[2], "wrong input or duration")?
+    require(lines[4] == "call=seekTo ms=30000 mode=3 ok=1" && lines[5] == "set=30000 ok=true" &&
+        lines[6] == "notify=30000 restore_live_edge=false" && lines[7] == "feedback=30000 text=0:30 submitted=true" &&
+        lines[8] == "handled=true requested=30000", "wrong seek, notification or feedback")?
+    let pressed = timestamp(lines[9], "finish code=10 action=0 result=1 time_ns=", "")?
+    let released = timestamp(lines[12], "finish code=10 action=1 result=0 time_ns=", "")?
+    require(pressed <= down && released <= up && released >= pressed && lines[11] == "handled=false requested=none", "wrong key completion")?
+}
+
+@derive(Copy)
+priv struct Positions {
+    priv before: u64 = 0,
+    priv landed: u64 = 0,
+    priv last: u64 = 0,
+}
+
+priv fn positions(log: str, pid: u64, keyed: bool) -> Positions fails { Invalid } {
+    let pos = Positions {}
+    let actions = Vec.new<str>()
+    let previous: u64 = 0
+    let lines = log.lines()
+    require(lines.len() >= 5 && lines[0] == "--------- beginning of main", "missing log start")?
+    for i in 1..lines.len() {
+        let parts = lines[i].split("): ")
+        require(parts.len() == 2 && (std.text.strip_prefix(parts[0], "I/MediaProbe(") ?? "").trim() == "$pid", "foreign log record")?
+        let msg = parts[1]
+        if i == 1 {
+            previous = timestamp(msg, "event_ns=", " kind=2 focus=0 ready=false duration=-1 position=-1 playing=false handled=false")?
+        } else if i == 2 {
+            require(msg == "prepared restore_ms=-1 paused=false focus=0", "expected fresh player")?
+        } else if i == 3 {
+            require(msg == "call=start ms=0 mode=0 ok=1", "missing player start")?
+        } else if msg.starts_with("event_ns=") {
+            let fields = msg.split(" ")
+            require(fields.len() == 8 && (fields[1] == "kind=1" || fields[1] == "kind=2" || fields[1] == "kind=13") &&
+                fields[2] == "focus=0" && fields[3] == "ready=true" && fields[4] == "duration=100000" &&
+                fields[6] == "playing=true" && fields[7] == "handled=false", "unexpected playback state")?
+            let now = timestamp(fields[0], "event_ns=", "")?
+            let ms = count(std.text.strip_prefix(fields[5], "position=") ?? "", "position")?
+            require(now >= previous && ms >= pos.last && ms < 100000, "invalid playback order")?
+            previous = now
+            if actions.is_empty() { pos.before = ms }
+            else if pos.landed == 0 {
+                require(actions.len() >= 10 && ms >= 30000 && ms < 31000, "unexpected first position after key")?
+                pos.landed = ms
+            }
+            pos.last = ms
+        } else {
+            if msg.starts_with("input ns=") {
+                let now = timestamp(msg.split(" ")[1], "ns=", "")?
+                require(now >= previous, "stale key event")?
+                previous = now
+            }
+            actions.push(msg.clone())
+        }
+    }
+    require(pos.before >= 1000 && pos.before < 10000, "expected playback at 1 to 10 seconds")?
+    if keyed {
+        dispatch(actions)?
+        require(pos.landed > 0, "missing position near seek target")?
+    } else { require(actions.is_empty(), "unexpected input before key")? }
+    pos
+}
+
+priv fn frame(t: Trial, name: str, delay: u64) -> image.Image
+    needs { std.sys.Process, std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    let data = observe(t, name, ["shell", "sleep $delay; screencap -p | base64 -w 0"])?
+    let png = std.enc.base64_decode_vec(data, .Standard) catch { _ => fail Invalid { reason: "invalid base64 $name" } }
+    let shot = image.png_decode(png, image.Caps { max_pixels: 921600 }, .Libpng) catch { _ => fail Invalid { reason: "invalid PNG $name" } }
+    require(shot.w == 1280 && shot.h == 720, "wrong frame size")?
+    let yellow = (40 * 1280 + 520) * 4
+    let blue = (40 * 1280 + 740) * 4
+    require(shot.pixels[yellow] > 200 && shot.pixels[yellow + 1] > 200 && shot.pixels[yellow + 2] < 50 &&
+        shot.pixels[blue] < 50 && shot.pixels[blue + 1] < 50 && shot.pixels[blue + 2] > 200, "missing test pattern")?
+    shot
+}
+
+priv const COUNTER_DIGITS: [u64; 10] = [
+    0x3c66c3c3dbdbc3c3, 0x1838781818181818, 0x7cc6060c183060c0, 0x7cc606063c060606, 0x0c1c3c6cccfe0c0c,
+    0xfec0c0c0fc060606, 0x3860c0c0fcc6c6c6, 0xfec606060c183030, 0x7cc6c6c67cc6c6c6, 0x7cc6c6c67e060606,
+]
+
+priv fn video_frame(shot: image.Image, position: u64) -> u64 fails { Invalid } {
+    let number: u64 = 0
+    for left in [304u64, 336, 368] {
+        let glyph: u64 = 0
+        for bit in 0..64 {
+            let x = left + 4 * (bit % 8) + 2
+            let y = 88 + 4 * (bit / 8) + 2
+            let i = (y * 1280 + x) * 4
+            let luma = 299 * shot.pixels[i].to_u64() + 587 * shot.pixels[i + 1].to_u64() + 114 * shot.pixels[i + 2].to_u64()
+            glyph = glyph << 1
+            if luma >= 100000 { glyph += 1 }
+        }
+        if left == 304 && glyph == 0 { continue }
+        let digit: u64 = 0
+        while digit < 10 && COUNTER_DIGITS[digit] != glyph { digit += 1 }
+        require(digit < 10, "unreadable video counter")?
+        number = 10 * number + digit
+    }
+    require(number * 100 <= position + 1000 && position <= number * 100 + 1000, "frame disagrees with player position")?
+    number
+}
+
+priv fn movement(a: image.Image, b: image.Image) fails { Invalid } {
+    let counter: u64 = 0
+    let pattern: u64 = 0
+    for y in 88..360 {
+        for x in 0..1280 {
+            let i = (y * 1280 + x) * 4
+            let r = a.pixels[i].to_u64()
+            let s = b.pixels[i].to_u64()
+            if r > s + 80 || s > r + 80 {
+                if y < 128 && x >= 256 && x < 400 { counter += 1 }
+                if y >= 160 { pattern += 1 }
+            }
+        }
+    }
+    require(counter >= 100 && pattern >= 1000, "stale video counter or pattern")?
+}
+
+priv fn player_window(data: str, pid: u64) fails { Invalid } {
+    let lines = data.lines()
+    require(lines.len() == 2 && lines[0] == "$pid" && lines[1].trim().starts_with("mCurrentFocus=Window{") &&
+        lines[1].ends_with(" u0 $PLAYER}"), "player lost foreground or changed process")?
+}
+
+priv fn trace(t: Trial, name: str, pid: u64, prefix: str) -> str
+    needs { std.sys.Process, std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    let data = observe(t, name, ["shell", "logcat -b main -d -v brief --pid=$pid MediaProbe:I '*:S' && echo END"])?
+    let log = std.text.strip_suffix(data, "\nEND") ?? ""
+    require(!log.is_empty() && (prefix.is_empty() || log.starts_with("$prefix\n")), "incomplete or stale $name")?
+    log
+}
+
+priv fn playback(t: Trial) -> str needs { std.sys.Process, std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    let old = observe(t, "previous", ["shell", "pidof $PROBE || echo absent"])?
+    if old != "absent" { require(count(old, "previous pid")? > 0, "invalid previous pid")? }
+    let launch = observe(t, "launch", ["shell", "am start -W -S -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -n $PLAYER"])?
+    require(launch.starts_with("Stopping: $PROBE\n") && launch.ends_with("\nComplete") &&
+        field(launch, "Status:")? == "ok" && field(launch, "LaunchState:")? == "COLD" &&
+        field(launch, "Activity:")? == PLAYER, "expected cold player launch")?
+    let pid = count(observe(t, "pid", ["shell", "pidof $PROBE"])?, "pid")?
+    require(pid > 0 && "$pid" != old, "expected new player pid")?
+    let window = "pidof $PROBE && dumpsys window | grep mCurrentFocus"
+    let before = frame(t, "before.b64", 4)?
+    let ready = trace(t, "ready", pid, "")?
+    let start = positions(ready, pid, false)?
+    let first = video_frame(before, start.last)?
+    require(first >= 10 && first < 100, "wrong pre-seek frame")?
+    player_window(observe(t, "window", ["shell", window.clone()])?, pid)?
+    require(observe(t, "input", ["shell", "input keyevent KEYCODE_3 && echo KEYCODE_3"])? == "KEYCODE_3", "missing 3")?
+    let after = frame(t, "after.b64", 1)?
+    let sought = trace(t, "sought", pid, ready)?
+    let seek = positions(sought, pid, true)?
+    let resumed = video_frame(after, seek.last)?
+    require(resumed >= 300, "frame precedes seek target")?
+    let later = frame(t, "later.b64", 2)?
+    let log = trace(t, "progress", pid, sought)?
+    let end = positions(log, pid, true)?
+    player_window(observe(t, "final", ["shell", window.clone()])?, pid)?
+    require(end.last >= seek.last + 1000, "no playback progress")?
+    require(video_frame(later, end.last)? >= resumed + 10, "counter did not advance one second")?
+    movement(before, after)?
+    movement(after, later)?
+    movement(before, later)?
+    "player pid=$pid before_ms=${end.before} KEYCODE_3=1/0 duration_ms=100000 handled=true requested_ms=30000 notify=30000 feedback=0:30 landed_ms=${end.landed} after_ms=${seek.last} later_ms=${end.last} frames=3"
+}

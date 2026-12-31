@@ -83,7 +83,7 @@ test "replay requires every observation and rejects stale or foreign records" {
     }
 }
 
-priv layer Preflight(move profile: str, move digest: str): std.sys.Process {
+priv layer Preflight(move profile: str, move digest: str, move launcher: str): std.sys.Process {
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
         if cmd.program != "/sdk/adb" || cmd.args[0] != "-s" || cmd.args[1] != "emulator-5554" {
             fail std.sys.io(.Other { code: 1 }, "target")
@@ -91,7 +91,7 @@ priv layer Preflight(move profile: str, move digest: str): std.sys.Process {
         let words = std.text.join(cmd.args, " ")
         let result = if words.ends_with("get-serialno") { "emulator-5554" }
             else if words.contains("getprop") { profile.clone() }
-            else if words.contains("resolve-activity") { "$APP/$UI.main.SplashActivity" }
+            else if words.contains("resolve-activity") { launcher.clone() }
             else if words.contains("sha256sum") { "$digest  -" }
             else { "unexpected action" }
         std.sys.Output { status: .Code(0), stdout: result, stderr: "" }
@@ -105,7 +105,7 @@ priv layer Preflight(move profile: str, move digest: str): std.sys.Process {
 
 test "profile and hash mismatches stop before launch or input" {
     for profile in [PROFILE, PROFILE.replace("34", "33"), PROFILE.replace("arm64-v8a", "x86"), PROFILE.replace("Example", "Other"), PROFILE.replace("leanback_only", "leanback")] {
-        provide { std.sys.MemFs, Preflight(profile.clone(), "wrong") } {
+        provide { std.sys.MemFs, Preflight(profile.clone(), "wrong", "$APP/$UI.main.SplashActivity") } {
             let trial = arguments(["capture", "trial", "emulator-5554", "Example", SHA, "/sdk/adb"])?
             let result = drive(trial) catch { Invalid { reason } => reason, std.sys.IoError { .. } => "io" }
             assert result == (if profile == PROFILE { "wrong installed digest" } else { "wrong TV profile or incomplete boot" })
@@ -114,5 +114,126 @@ test "profile and hash mismatches stop before launch or input" {
             assert !std.sys.Fs.exists("trial/launch")?
             assert !std.sys.Fs.exists("trial/input")?
         }
+    }
+}
+
+priv const PLAYER_PROFILE: str = "Example\n34\narm64-v8a\nfeature:android.software.leanback_only\n1\nPhysical size: 1280x720\nPhysical density: 213"
+
+test "diagnostic preflight refuses a reference profile or foreign launcher" {
+    let t = arguments(["capture-player", "trial", "emulator-5554", "Example", SHA, "/sdk/adb"])?
+    for profile in [PROFILE, PLAYER_PROFILE] {
+        provide { std.sys.MemFs, Preflight(profile.clone(), SHA.clone(), "$APP/$UI.main.SplashActivity") } {
+            let result = drive(t) catch { Invalid { reason } => reason, std.sys.IoError { .. } => "io" }
+            assert result == (if profile == PROFILE { "wrong TV profile or incomplete boot" } else { "wrong launcher package" })
+            assert !std.sys.Fs.exists("trial/previous")?
+            assert !std.sys.Fs.exists("trial/launch")?
+            assert !std.sys.Fs.exists("trial/input")?
+        }
+    }
+}
+
+test "diagnostic digest must match before any process action" {
+    provide { std.sys.MemFs, Preflight(PLAYER_PROFILE.clone(), "wrong", PLAYER.clone()) } {
+        let t = arguments(["capture-player", "trial", "emulator-5554", "Example", SHA, "/sdk/adb"])?
+        let result = drive(t) catch { Invalid { reason } => reason, std.sys.IoError { .. } => "io" }
+        assert result == "wrong installed digest"
+        assert !std.sys.Fs.exists("trial/previous")?
+        assert !std.sys.Fs.exists("trial/launch")?
+        assert !std.sys.Fs.exists("trial/input")?
+    }
+}
+
+priv fn player_log() -> str {
+    let sample = "kind=1 focus=0 ready=true duration=100000 position="
+    let state = "playing=true handled=false"
+    let tag = "I/MediaProbe( 1234): "
+    let events: Vec<str> = [
+        "event_ns=1 kind=2 focus=0 ready=false duration=-1 position=-1 playing=false handled=false",
+        "prepared restore_ms=-1 paused=false focus=0", "call=start ms=0 mode=0 ok=1",
+        "event_ns=10 ${sample}4200 $state",
+        "input ns=11 kind=8 mods=0 focus=0 forward=true", "available=true", "read=100000", "read=100000",
+        "call=seekTo ms=30000 mode=3 ok=1", "set=30000 ok=true", "notify=30000 restore_live_edge=false",
+        "feedback=30000 text=0:30 submitted=true", "handled=true requested=30000",
+        "finish code=10 action=0 result=1 time_ns=11", "input ns=12 kind=18 mods=0 focus=0 forward=false",
+        "handled=false requested=none", "finish code=10 action=1 result=0 time_ns=11",
+        "event_ns=13 ${sample}30000 $state", "event_ns=14 ${sample}32200 $state",
+    ]
+    let records = std.text.join(events, "\n$tag")
+    "--------- beginning of main\n$tag$records"
+}
+
+test "one measured seek must land and keep the diagnostic process" {
+    let log = player_log()
+    let result = positions(log, 1234, true)?
+    assert result.before == 4200 && result.landed == 30000 && result.last == 32200
+    assert (try positions(log, 1234, false)).is_err()
+    assert (try positions(log, 4321, true)).is_err()
+    for bad in ["", log.replace("requested=30000", "requested=30001"), log.replace("read=100000", "read=99999"),
+        log.replace("notify=", "other="), log.replace("submitted=true", "submitted=false"),
+        log.replace("result=1", "result=0"), log.replace("action=1", "action=0"),
+        log.replace("input ns=11", "input ns=9"), log.replace("input ns=12", "input ns=15"),
+        log.replace("result=1 time_ns=11", "result=1 time_ns=12"),
+        log.replace("result=0 time_ns=11", "result=0 time_ns=13"),
+        log.replace("position=30000", "position=29999"), log.replace("position=4200", "position=0"),
+        log.replace("--------- beginning of main\n", ""), "$log\nI/MediaProbe( 1234): call=seekTo ms=30000 mode=3 ok=1",
+        log.replace("ready=true duration=100000", "ready=true duration=0"),
+        "$log\nI/MediaProbe( 1234): trial_failed=sample duration=0 position=0"] {
+        assert (try positions(bad, 1234, true)).is_err()
+    }
+}
+
+priv fn screen(red: u8, number: u64) -> str fails { image.Error } {
+    let shot = image.Image { w: 1280, h: 720, pixels: Vec.filled(1280 * 720 * 4, red) }
+    for column in 0..3 {
+        let divisor = [100u64, 10, 1][column]
+        let glyph = if number < divisor { 0 } else { COUNTER_DIGITS[(number / divisor) % 10] }
+        for bit in 0..64 {
+            let x = 306 + column * 32 + 4 * (bit % 8)
+            let y = 90 + 4 * (bit / 8)
+            for c in 0..3 {
+                shot.pixels[(y * 1280 + x) * 4 + c] = if ((glyph >> (63 - bit)) & 1) == 1 { 255 } else { 0 }
+            }
+        }
+    }
+    let yellow: u64 = (40 * 1280 + 520) * 4
+    let blue: u64 = (40 * 1280 + 740) * 4
+    shot.pixels[yellow] = 255
+    shot.pixels[yellow + 1] = 255
+    shot.pixels[yellow + 2] = 0
+    shot.pixels[blue] = 0
+    shot.pixels[blue + 1] = 0
+    shot.pixels[blue + 2] = 255
+    std.enc.base64_str(image.png_encode(shot)?, .Standard)
+}
+
+test "offline player replay needs distinct frames and continued playback" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test, std.sys.Stdio.Null } {
+        for arg in ["replay-player", "trial", "emulator-5554", "Example", SHA] { std.sys.Env.Test.push_arg(arg) }
+        let log = player_log()
+        let ready = log.split("\nI/MediaProbe( 1234): input ns=")[0]
+        let sought = log.split("\nI/MediaProbe( 1234): event_ns=14")[0]
+        let window = "1234\nmCurrentFocus=Window{abc u0 $PLAYER}"
+        std.sys.Fs.create_dir("trial")?
+        for record in [
+            ("serial", "emulator-5554"), ("profile", PLAYER_PROFILE), ("package", PLAYER), ("digest", "$SHA  -"),
+            ("previous", "absent"), ("pid", "1234"), ("window", window.clone()), ("final", window.clone()),
+            ("launch", "Stopping: $PROBE\nStatus: ok\nLaunchState: COLD\nActivity: $PLAYER\nComplete"),
+            ("ready", "$ready\nEND"), ("input", "KEYCODE_3"), ("sought", "$sought\nEND"), ("progress", "$log\nEND"),
+            ("before.b64", screen(0, 42)?), ("after.b64", screen(120, 300)?),
+        ] { std.sys.write_text("trial/${record.0}", record.1)? }
+        assert main() == 1
+        std.sys.write_text("trial/later.b64", screen(240, 322)?)?
+        assert main() == 0
+        std.sys.write_text("trial/before.b64", screen(240, 322)?)?
+        std.sys.write_text("trial/later.b64", screen(0, 42)?)?
+        assert main() == 1
+        std.sys.write_text("trial/before.b64", screen(0, 42)?)?
+        std.sys.write_text("trial/later.b64", screen(240, 322)?)?
+        let stalled = log.replace("32200", "30000")
+        std.sys.write_text("trial/progress", "$stalled\nEND")?
+        assert main() == 1
+        std.sys.write_text("trial/progress", "$log\nEND")?
+        std.sys.write_text("trial/later.b64", screen(120, 300)?)?
+        assert main() == 1
     }
 }

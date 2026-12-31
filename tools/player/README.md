@@ -49,6 +49,8 @@ Expect one H.264 stream, 1000 frames and 100 seconds. Check for a stored MP4, on
 
 ## Exercise the installed player
 
+For a repeatable seek check, use the [TV driver](../../.agents/skills/verify-smarttube/SKILL.md#drive-diagnostic-playback) with this APK. It records player events and three frames for offline replay. Use the manual steps below to inspect the toast, held keys and Home behavior.
+
 Use a fresh, isolated Android TV API 34 ARM64 emulator. Follow the [ownership checks](../../.agents/skills/verify-smarttube/SKILL.md#doctor) before installing. Set AVD to the reserved name and SERIAL to its emulator serial. Keep captures private. Run the launch command again after Home.
 
 ```sh
