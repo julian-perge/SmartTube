@@ -90,4 +90,29 @@ Focus is visible in logs only. Restoration covers the same process and activity.
 
 The player releases the fixture and stops accepting commands after an invalid sample. Save the trace before starting a new process. Use `adb -s "$SERIAL" shell am force-stop dev.local.seekprobe` on the verified guest to end a failed trial.
 
+## Optional speed check
+
+On the same verified guest, save the seek trace first. Start a new process with the boolean extra below. The activity reads it once. Omitting it or passing false on a fresh start keeps ordinary number seeking. The probe saves no preference.
+
+```sh
+adb -s "$SERIAL" shell am start -S -W -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -n dev.local.seekprobe/android.app.NativeActivity --ez speed_mapping true
+sleep 4
+pid=$(adb -s "$SERIAL" shell pidof dev.local.seekprobe)
+adb -s "$SERIAL" shell input keyevent KEYCODE_3
+sleep 3
+adb -s "$SERIAL" shell input keyevent KEYCODE_1
+sleep 3
+adb -s "$SERIAL" shell input keyevent --longpress KEYCODE_3
+sleep 4
+adb -s "$SERIAL" logcat -d --pid="$pid" MediaProbe:I MediaPlayer:E MediaPlayerNative:E '*:S'
+```
+
+Apply the same launch, error, toast and frame checks above. Require `speed_mapping=true` and an initial `sample_rate=1`. Watch for 1.25x then 1.0x. With one repeat, held 3 requests 1.25x then 1.5x. Check each `reported` value against its target and later playing samples against the last change. Toast delivery can lag behind repeats. Require result 1 for mapped downs, repeats and matching ups. Ups must never write. Check that neither mapped digit seeks. Other digits keep the ordinary seek rules.
+
+Press Center to pause, then 1 and 3. Require a stationary frame, playing=false and no speed change or toast. Resume with Center and check for advancing frames. Press Right twice to release the player, then 3 and 1. Require view=false and handled events without speed reads, writes, toasts or seeks. Repeat the logcat command after each case.
+
+Only the short list is enabled. Player availability stands in for an active view. Paused and nonplaying players skip changes to avoid starting playback. A bad sample, invalid short-list rate, failed write or mismatched readback ends the trial. This check does not establish speed restoration or support for every rate on every device.
+
+## Cleanup
+
 After each run, [confirm ownership and shut down the disposable guest](../../.agents/skills/verify-smarttube/SKILL.md#cleanup). Compare the input clip hashes before comparing the two players. Encoder versions can change the output bytes.

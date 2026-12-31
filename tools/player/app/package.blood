@@ -13,6 +13,7 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
+            "probe_speed_mapping", "probe_rate",
             "blood_android_open", "probe_prepare", "probe_last_release", "probe_read", "probe_seek", "probe_play", "probe_pause", "probe_release", "probe_log", "probe_available", "probe_toast",
             "blood_android_close",
             "blood_android_event",

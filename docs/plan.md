@@ -84,6 +84,8 @@ Only `Forward` continues dispatch. Keep the original event and replace its key c
 
 For `SpeedUp` or `SpeedDown`, pass the current playback speed and both list settings to [step_speed](../common/blood/speed.blood). [PlayerKeyTranslator](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/misc/PlayerKeyTranslator.java#L165) prefers the long list if both options are on. It uses the short list if both are off. An exact match moves one step and stops at the ends. An unlisted value takes one step from 1.0, even when the current value is only one float away from a listed speed.
 
+Use the [ARM64 speed check](../tools/player/README.md#optional-speed-check) to compare requested speeds with Android readbacks and visible labels. The diagnostic skips speed changes while paused to avoid starting playback. The original translator checks for a view and can request a change while paused. Compare paused behavior and saved speed separately before replacing that path.
+
 [PlayerUIController.handleNumKeys](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/PlayerUIController.java#L767) reads duration twice. The first read must be positive. The second supplies the seek value. Key 3 on a 16,777,219 ms duration requests 5,033,166 ms after single-precision rounding. The controller sets the position, notifies the state controller and shows the time. The [Blood handler](../common/blood/lib.blood) returns whether it consumed the key separately from the signed position. Use `handle_with` for callbacks that need platform services.
 
 ## Comparisons
