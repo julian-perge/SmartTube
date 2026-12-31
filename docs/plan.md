@@ -96,7 +96,7 @@ For `SpeedUp` or `SpeedDown`, pass the current playback speed and both list sett
 
 Run `blood pkg fetch` in `common` and check that `package.lock` stays unchanged. Run the frozen checks there for player controls, speed settings and search together.
 
-Create a [Reader](../common/rates/lib.blood) once. If setup returns `None`, the numeric matcher is unavailable. Pass the optional record from `read_player_data` to `Reader.decode`. Keep the record alongside the result. The result separates named channels from the unnamed entry, but only the record retains duplicate entries and their spelling.
+Create a [Reader](../common/rates/lib.blood) once. Use `Reader.new()` for the measured Android TV API 34 behavior or `Reader.api33()` for API 33. Neither constructor detects the platform. If setup returns `None`, the numeric matcher is unavailable. Pass the optional record from `read_player_data` to `Reader.decode`. Keep the record alongside the result. The result separates named channels from the unnamed entry, but only the record retains duplicate entries and their spelling.
 
 An invalid number defaults to 1 for the current and last rates or -1 inside a channel pair. A token that passes the numeric check can still fail conversion. On Android TV API 34, the original helper accepted `２`, `٢` and `२.५` as numeric and then threw. JDK 11 rejected all three at the numeric check. The reader reports `std.Malformed` on these inputs, even if the global flag would discard the current rate.
 
