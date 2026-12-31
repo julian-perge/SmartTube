@@ -1,0 +1,5 @@
+Package {
+    name: "reference"
+    entry: "reference.main"
+    deps: [Dep { name: "xml", source: .Blood }]
+}
