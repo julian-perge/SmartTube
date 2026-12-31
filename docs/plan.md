@@ -96,6 +96,14 @@ Pass one complete version 1 `sidx` box and its absolute byte position to [parse]
 
 Keep the playback request when choosing the segment. For the 100-second fixture, the 30-second request selects the segment at 25 seconds. The decoder still needs the original request to decide which pictures to display.
 
+### AVC samples
+
+Pass the selected byte range, segment, track ID, track timescale and original request in microseconds to [read_fragment](../exoplayer-amzn-2.10.6/blood/fragment.blood). The caller supplies the track configuration and checks the file position. The reader uses the index for absolute byte positions and checks the track clock against both segment endpoints.
+
+The reader accepts one `moof` and one `mdat`, up to 16 MiB and 65,535 samples. It requires one track, a version 1 `tfdt`, `tfhd` flags `0x20038` and `trun` flags `0x205`. The first picture must be a sync picture. Later pictures must have increasing timestamps and no reordering. The reader handles four-byte AVC lengths, IDR and non-IDR slices and optional SEI units. It checks framing without decoding the slices.
+
+[ExoPlayer](../exoplayer-amzn-2.10.6/library/core/src/main/java/com/google/android/exoplayer2/extractor/mp4/FragmentedMp4Extractor.java#L1273) converts sample times to milliseconds before reporting them in microseconds. Keep every sample in decoder order and replace its NAL lengths with four-byte Annex B start codes. Suppress display only for timestamps strictly before the request. If every picture in a fragment precedes it, continue to the next fragment with the same request.
+
 ## Comparisons
 
 Record the base revision, APK digest, device API and ABI, inputs, expected count, observed count and command results. Compare the same scenario on both builds. A missing observation cannot pass. Plant one wrong result per check and require it to name the failure. Track [differences](differences.tsv) and fail on new discrepancies or stale exceptions. Never weaken a check.

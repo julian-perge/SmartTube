@@ -1,0 +1,110 @@
+namespace sidx
+
+priv fn picture_pair() -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be(112)
+    b.push_str("moof")
+    b.push_u32_be(16)
+    b.push_str("mfhd")
+    b.push_u32_be(0)
+    b.push_u32_be(2)
+    b.push_u32_be(88)
+    b.push_str("traf")
+    b.push_u32_be(28)
+    b.push_str("tfhd")
+    b.push_u32_be(0x20038)
+    b.push_u32_be(9)
+    b.push_u32_be(1)
+    b.push_u32_be(12)
+    b.push_u32_be(0x01010000)
+    b.push_u32_be(20)
+    b.push_str("tfdt")
+    b.push_u32_be(0x01000000)
+    b.push_u64_be(1)
+    b.push_u32_be(32)
+    b.push_str("trun")
+    b.push_u32_be(0x205)
+    b.push_u32_be(2)
+    b.push_u32_be(120)
+    b.push_u32_be(0x02000000)
+    b.push_u32_be(12)
+    b.push_u32_be(6)
+    b.push_u32_be(26)
+    b.push_str("mdat")
+    let units: Vec<u16> = [0x0680, 0x65ab, 0x41cd]
+    for nal in units {
+        b.push_u32_be(2)
+        b.push_u16_be(nal)
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn pair_segment() -> Segment {
+    Segment { offset: 500, size: 138, start_us: 333333, duration_us: 666667 }
+}
+
+test "round cumulative ticks to milliseconds and retain samples before the request" {
+    let data = picture_pair()
+    let .Some(f) = read_fragment(data, pair_segment(), 9, 3, 666000) else {
+        assert false
+        return
+    }
+    assert f.samples.len() == 2
+    let a = f.samples[0]
+    let b = f.samples[1]
+    assert a.pts_us == 333000 && a.sync && a.decode_only
+    assert b.pts_us == 666000 && !b.sync && !b.decode_only
+    assert a.position == 620 && a.length == 12 && a.first_nal == 6
+    assert b.position == 632 && b.length == 6 && b.first_nal == 1
+    assert std.enc.hex_str(f.annex_b.view_of()) == "0000000106800000000165ab0000000141cd"
+    let requests: Vec<i64> = [std.i64.MIN, 333000, 333001, 666001, std.i64.MAX]
+    for request in requests {
+        let .Some(batch) = read_fragment(data, pair_segment(), 9, 3, request) else {
+            assert false
+            return
+        }
+        assert batch.samples[0].decode_only == (request > 333000)
+        assert batch.samples[1].decode_only == (request > 666000)
+    }
+}
+
+test "reject truncated boxes, trailing bytes and invalid run or NAL boundaries" {
+    let data = picture_pair()
+    let segment = pair_segment()
+    for n in 0..data.len() {
+        segment.size = n.to_i64()
+        assert read_fragment(data.view_of()[0..n], segment, 9, 3, 0).is_none()
+    }
+    let fields: Vec<u64> = [3, 4, 11, 19, 27, 35, 43, 51, 57, 63, 68, 79, 83, 91, 95, 99, 101, 107, 111, 115, 123, 124, 130, 135, 136]
+    segment.size = 138
+    for field in fields {
+        let bad = data.clone()
+        bad[field] = bad[field] ^ 1
+        assert read_fragment(bad, segment, 9, 3, 0).is_none()
+    }
+    data.push(0)
+    segment.size += 1
+    assert read_fragment(data, segment, 9, 3, 0).is_none()
+    data[115] = 27
+    assert read_fragment(data, segment, 9, 3, 0).is_none()
+}
+
+test "reject mismatched track, timing, position overflow and size" {
+    let data = picture_pair()
+    let s = pair_segment()
+    assert read_fragment(data, s, 8, 3, 0).is_none()
+    assert read_fragment(data, s, 9, 0, 0).is_none()
+    assert read_fragment(data, s, 9, 4, 0).is_none()
+    s.offset = -1
+    assert read_fragment(data, s, 9, 3, 0).is_none()
+    s.offset = std.i64.MAX - s.size
+    assert read_fragment(data, s, 9, 3, 0).is_some()
+    s.offset += 1
+    assert read_fragment(data, s, 9, 3, 0).is_none()
+    s.offset = 0
+    s.duration_us = std.i64.MAX
+    assert read_fragment(data, s, 9, 3, 0).is_none()
+    s.duration_us = 666667
+    s.size -= 1
+    assert read_fragment(data, s, 9, 3, 0).is_none()
+}
