@@ -1,0 +1,82 @@
+namespace sidx
+
+@derive(Copy)
+pub struct VsyncGrid {
+    pub sample_ns: i64
+    pub period_ns: i64
+}
+
+@derive(Copy)
+pub struct InvalidVsyncPeriod {}
+
+@derive(Copy)
+priv struct ReleaseSync {
+    priv pts_ns: i64
+    priv release_ns: i64
+    priv frame_count: i64
+    priv last_pts_ns: i64
+    priv previous_adjusted_ns: i64
+    priv pending_adjusted_ns: i64
+}
+
+@derive(Copy)
+pub struct FrameClock {
+    priv sync: Option<ReleaseSync>
+}
+
+pub fn FrameClock.new() -> FrameClock {
+    FrameClock { sync: .None }
+}
+
+pub fn FrameClock.reset(mut clock: FrameClock) {
+    clock.sync = .None
+}
+
+pub fn FrameClock.adjust(mut clock: FrameClock, pts_us: i64, release_ns: i64, vsync: Option<VsyncGrid>) -> i64 fails { InvalidVsyncPeriod, std.Overflow } {
+    let pts_ns = pts_us.checked_mul(1000)?
+    let adjusted_release_ns = release_ns
+    let next = ReleaseSync { pts_ns, release_ns, frame_count: 0, last_pts_ns: pts_ns,
+        previous_adjusted_ns: pts_ns, pending_adjusted_ns: pts_ns }
+    if clock.sync is .Some(sync) {
+        let advanced = pts_ns != sync.last_pts_ns
+        let count = if advanced { sync.frame_count.checked_add(1)? } else { sync.frame_count }
+        let previous = if advanced { sync.pending_adjusted_ns } else { sync.previous_adjusted_ns }
+        let smoothing = count >= 6
+        let candidate = if smoothing {
+            let average = pts_ns.checked_sub(sync.pts_ns)? / count
+            previous.checked_add(average)?
+        } else { pts_ns }
+        let frame_elapsed = candidate.checked_sub(sync.pts_ns)?
+        let release_elapsed = release_ns.checked_sub(sync.release_ns)?
+        let drift = release_elapsed.checked_sub(frame_elapsed)?
+        let magnitude = if drift < 0 { drift.checked_neg()? } else { drift }
+        if magnitude <= 20000000 {
+            next.pts_ns = sync.pts_ns
+            next.release_ns = sync.release_ns
+            next.frame_count = count
+            next.previous_adjusted_ns = previous
+            next.pending_adjusted_ns = candidate
+            if smoothing {
+                adjusted_release_ns = sync.release_ns.checked_add(candidate)?.checked_sub(sync.pts_ns)?
+            }
+        }
+    }
+    let result = if vsync is .Some(grid) { snap_release(adjusted_release_ns, grid)? } else { adjusted_release_ns }
+    clock.sync = .Some(next)
+    result
+}
+
+priv fn snap_release(release_ns: i64, grid: VsyncGrid) -> i64 fails { InvalidVsyncPeriod, std.Overflow } {
+    let period = grid.period_ns
+    if period <= 0 { fail InvalidVsyncPeriod {} }
+    let offset = period.checked_mul(80)? / 100
+    let count = release_ns.checked_sub(grid.sample_ns)? / period
+    let snapped = grid.sample_ns.checked_add(period.checked_mul(count)?)?
+    let (before, after) = if release_ns <= snapped {
+        (snapped.checked_sub(period)?, snapped)
+    } else {
+        (snapped, snapped.checked_add(period)?)
+    }
+    let closest = if after.checked_sub(release_ns)? < release_ns.checked_sub(before)? { after } else { before }
+    closest.checked_sub(offset)?
+}
