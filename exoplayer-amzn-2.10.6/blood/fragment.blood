@@ -51,7 +51,7 @@ priv fn append_picture(data: [u8], sync: bool, mut output: std.bytes.Bytes) -> u
     if picture { first } else { 0 }
 }
 
-pub fn read_fragment(data: [u8], segment: Segment, track_id: u32, timescale: u32, request_us: i64) -> Option<Fragment> {
+pub fn read_fragment(data: [u8], segment: Segment, track_id: u32, timescale: u32, decode_only_until_us: i64) -> Option<Fragment> {
     if data.len > 16777216 || segment.size != data.len.to_i64() || segment.offset < 0 { return .None }
     if track_id == 0 || timescale == 0 || segment.start_us < 0 || segment.duration_us <= 0 { return .None }
     let limit = segment.offset.checked_add(segment.size) ?? -1
@@ -106,7 +106,7 @@ pub fn read_fragment(data: [u8], segment: Segment, track_id: u32, timescale: u32
         if first_nal == 0 { return .None }
         let pts_us = sample_time_us(ticks, scale)
         if pts_us < 0 || (i > 0 && pts_us <= samples[i - 1].pts_us) { return .None }
-        samples.push(Sample { pts_us, position, length, sync, decode_only: pts_us < request_us, first_nal })
+        samples.push(Sample { pts_us, position, length, sync, decode_only: pts_us < decode_only_until_us, first_nal })
         ticks += duration
     }
     if !payload.is_empty() { return .None }

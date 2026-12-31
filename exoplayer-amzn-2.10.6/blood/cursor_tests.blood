@@ -1,0 +1,108 @@
+namespace sidx
+
+priv fn pair_file() -> Vec<u8> {
+    let first = picture_pair()
+    let second = picture_pair()
+    first[79] = 2
+    second[79] = 4
+    let file = std.bytes.Bytes.new()
+    file.push_bytes(first)
+    file.push_bytes(second)
+    std.bytes.Bytes.into_vec(move file)
+}
+
+priv fn pair_index() -> Index {
+    let first = pair_segment()
+    first.offset = 0
+    first.start_us = 666666
+    let last = first
+    last.offset = first.size
+    last.start_us = 1333333
+    Index { segments: [first, last] }
+}
+
+test "keep the request across fragments and report end repeatedly" {
+    let file = pair_file()
+    let index = pair_index()
+    let cursor = index.seek(1333000)
+    let .Loaded(n, _, a) = cursor.next(file, index, 9, 3) else {
+        assert false
+        return
+    }
+    assert n == 0 && a.samples[0].decode_only && a.samples[1].decode_only
+    let .Loaded(m, segment, b) = cursor.next(file, index, 9, 3) else {
+        assert false
+        return
+    }
+    assert m == 1 && segment.start_us == 1333333
+    assert b.samples[0].pts_us == 1333000 && !b.samples[0].decode_only
+    assert cursor.next(file, index, 9, 3) is .End
+    assert cursor.next(file, index, 9, 3) is .End
+}
+
+test "an exact segment reset keeps the keyframe rounded down to milliseconds" {
+    let file = pair_file()
+    let index = pair_index()
+    for request in 1333332..=1333334 {
+        let cursor = index.seek(request.to_i64())
+        if request < 1333333 {
+            assert cursor.next(file, index, 9, 3) is .Loaded(0, _, _)
+        }
+        let .Loaded(1, _, batch) = cursor.next(file, index, 9, 3) else {
+            assert false
+            return
+        }
+        assert batch.samples[0].pts_us == 1333000
+        assert batch.samples[0].decode_only == (request != 1333333)
+        assert !batch.samples[1].decode_only
+    }
+}
+
+test "retry the same fragment after truncation or invalid data" {
+    let file = pair_file()
+    let index = pair_index()
+    let cursor = index.seek(std.i64.MIN)
+    let prefix = file.view_of()[0..file.len() - 1]
+    assert cursor.next(prefix, index, 9, 3) is .Loaded(0, _, _)
+    assert cursor.next(prefix, index, 9, 3) is .Truncated
+    assert cursor.next(file, index, 8, 3) is .Invalid
+    let bad = file.clone()
+    bad[file.len() / 2 + 4] = 0
+    assert cursor.next(bad, index, 9, 3) is .Invalid
+    assert cursor.next(file, index, 9, 3) is .Loaded(1, _, _)
+    assert cursor.next(file, index, 9, 3) is .End
+}
+
+test "replace an unfinished seek and restart after the last picture" {
+    let file = pair_file()
+    let index = pair_index()
+    let cursor = index.seek(1333333)
+    assert cursor.next(file.view_of()[0..0], index, 9, 3) is .Truncated
+    cursor = index.seek(std.i64.MAX)
+    let .Loaded(n, _, batch) = cursor.next(file, index, 9, 3) else {
+        assert false
+        return
+    }
+    assert n == 1 && batch.samples[0].decode_only && batch.samples[1].decode_only
+    assert cursor.next(file, index, 9, 3) is .End
+    cursor = index.seek(666000)
+    let .Loaded(m, _, first) = cursor.next(file, index, 9, 3) else {
+        assert false
+        return
+    }
+    assert m == 0 && !first.samples[0].decode_only
+}
+
+test "reject a position past the index and bound large absolute offsets" {
+    let file = pair_file()
+    let index = pair_index()
+    let cursor = index.seek(0)
+    assert cursor.next(file, index, 9, 3) is .Loaded(0, _, _)
+    assert cursor.next(file, index, 9, 3) is .Loaded(1, _, _)
+    let segment = pair_segment()
+    segment.offset = std.i64.MAX - segment.size
+    let shorter = Index { segments: [segment] }
+    assert cursor.next(file, shorter, 9, 3) is .Invalid
+    cursor = shorter.seek(0)
+    assert cursor.next(file, shorter, 9, 3) is .Truncated
+}

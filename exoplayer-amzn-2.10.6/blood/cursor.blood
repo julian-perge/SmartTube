@@ -1,0 +1,36 @@
+namespace sidx
+
+@derive(Copy)
+pub struct Cursor {
+    priv decode_only_until_us: i64
+    priv number: u64
+}
+
+pub enum Read {
+    Loaded(u64, Segment, Fragment),
+    End,
+    Truncated,
+    Invalid,
+}
+
+pub fn Index.seek(index: Index, request_us: i64) -> Cursor {
+    let number = index.previous(request_us)
+    let decode_only_until_us = match index.segment(number) {
+        .Some(segment) if segment.start_us == request_us => 0,
+        _ => request_us,
+    }
+    Cursor { decode_only_until_us, number }
+}
+
+pub fn Cursor.next(mut cursor: Cursor, data: [u8], index: Index, track_id: u32, timescale: u32) -> Read {
+    let number = cursor.number
+    if number == index.len() { return .End }
+    let .Some(segment) = index.segment(number) else { return .Invalid }
+    if segment.offset < 0 || segment.size <= 0 { return .Invalid }
+    let reader = std.bytes.Reader.new(data)
+    if reader.skip(segment.offset.to_u64()).is_none() { return .Truncated }
+    let .Some(bytes) = reader.take(segment.size.to_u64()) else { return .Truncated }
+    let .Some(fragment) = read_fragment(bytes, segment, track_id, timescale, cursor.decode_only_until_us) else { return .Invalid }
+    cursor.number += 1
+    .Loaded(number, segment, fragment)
+}
