@@ -1,0 +1,64 @@
+namespace rates
+
+pub struct SpeedProfile {
+    raw: Option<str>
+    decoded: Decoded
+    queue: number_seek.SaveQueue
+}
+
+pub struct SpeedSnapshot {
+    pub key: str
+    pub raw: Option<str>
+    pub modes: number_seek.SpeedModes
+    pub current: f32
+    pub last: f32
+    pub unnamed: Option<f32>
+    pub named: Vec<(str, f32)>
+}
+
+pub fn Reader.load_profile(reader: Reader, multi: bool, stored: Option<str>, move raw: Option<str>) -> SpeedProfile fails { std.Malformed } {
+    let decoded = reader.decode(number_seek.read_player_data(raw))?
+    let queue = number_seek.restored(number_seek.player_key(multi, stored), raw)
+    SpeedProfile { raw, decoded, queue }
+}
+
+pub fn SpeedProfile.get_speed(mut profile: SpeedProfile, channel: Option<str>) -> f32 {
+    profile.decoded.state.get_speed(channel)
+}
+
+pub fn SpeedProfile.last_speed(profile: SpeedProfile) -> f32 {
+    profile.decoded.state.last_speed()
+}
+
+pub fn SpeedProfile.set_last_speed(mut profile: SpeedProfile, rate: f32) {
+    profile.decoded.state.set_last_speed(rate)
+}
+
+pub fn SpeedProfile.set_speed(mut profile: SpeedProfile, now_ms: u64, channel: Option<str>, rate: f32) -> number_seek.SpeedNotification {
+    let notification = profile.decoded.state.set_speed(channel, rate)
+    if notification is .Notify { number_seek.schedule(mut profile.queue, now_ms) }
+    notification
+}
+
+pub fn SpeedProfile.set_mode(mut profile: SpeedProfile, now_ms: u64, mode: number_seek.SpeedMode) -> number_seek.SpeedNotification {
+    let notification = profile.decoded.state.set_mode(mode)
+    number_seek.schedule(mut profile.queue, now_ms)
+    notification
+}
+
+pub fn SpeedProfile.persist_now(mut profile: SpeedProfile, now_ms: u64) {
+    number_seek.persist_now(mut profile.queue, now_ms)
+}
+
+pub fn SpeedProfile.dispatch(mut profile: SpeedProfile, now_ms: u64) -> Option<SpeedSnapshot> {
+    let .Some(request) = number_seek.dispatch(mut profile.queue, now_ms) else { return .None }
+    .Some(SpeedSnapshot {
+        key: request.key().to_owned(),
+        raw: profile.raw.clone(),
+        modes: profile.decoded.state.modes(),
+        current: profile.decoded.state.get_speed(.None),
+        last: profile.decoded.state.last_speed(),
+        unnamed: profile.decoded.unnamed,
+        named: profile.decoded.state.channel_speeds().entries(),
+    })
+}

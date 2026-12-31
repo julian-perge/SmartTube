@@ -24,6 +24,10 @@ pub fn restored(key: str, record: Option<str>) -> SaveQueue {
 
 pub fn edit(mut q: SaveQueue, now_ms: u64, enabled: bool) {
     q.enabled = enabled
+    schedule(mut q, now_ms)
+}
+
+pub fn schedule(mut q: SaveQueue, now_ms: u64) {
     q.due = .Some(std.u64.saturating_add(now_ms, 10000))
 }
 
@@ -35,6 +39,8 @@ pub struct SaveRequest {
     key: str,
     enabled: bool,
 }
+
+pub fn SaveRequest.key(request: SaveRequest) -> view str { request.key }
 
 pub fn dispatch(mut q: SaveQueue, now_ms: u64) -> Option<SaveRequest> {
     if q.due is .Some(deadline) && deadline <= now_ms {

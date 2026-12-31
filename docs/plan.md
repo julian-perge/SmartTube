@@ -110,7 +110,15 @@ A [channel lookup](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common
 
 Retain the raw channel field alongside the named rates. [SpeedItem.fromString](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerData.java#L114) reads the four letters `null` as a missing ID. A live entry named `null` and a missing ID can serialize to the same text. Reloading can collapse them into one entry. The named map alone cannot reconstruct the record.
 
-Only an unchanged speed edit without a channel returns `Silent`. A named edit returns `Notify` even when it repeats the same value. In channel mode, a rate within the original single-precision tolerance of 1.0 removes that channel's entry. Keep the notification separate from the eventual write. Java still decodes and saves the profile.
+Only an unchanged speed edit without a channel returns `Silent`. A named edit returns `Notify` even when it repeats the same value. In channel mode, a rate within the original single-precision tolerance of 1.0 removes that channel's entry.
+
+### Pending speed saves
+
+Use [Reader.load_profile](../common/rates/profile.blood) with the stored profile name and the original record. Replace the profile after a reload, even for the same key, to cancel pending work. Each speed notification restarts the ten-second delay. Call `persist_now` to make the request due at the next dispatch.
+
+Call `dispatch` with the current time in milliseconds. A due request captures the current values, including changes since the last notification. In the original app, setting a named rate of 2.5 twice postponed the save. A channel lookup then changed the current rate to 1.25. The callback saved 1.25.
+
+The snapshot owns its key, the loaded record and the current speed settings. Its named entries have no serialization order. Keep the unnamed entry distinct from both an empty name and the literal name `null`. Java still serializes and saves the profile. To roll back the comparison, remove the profile and its tests and restore the previous queue.
 
 ## Search titles
 

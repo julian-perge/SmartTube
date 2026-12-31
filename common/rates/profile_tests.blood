@@ -1,0 +1,65 @@
+namespace rates.consumer
+
+test "delayed profile save snapshots the live speeds for the loaded key" {
+    let .Some(reader) = rates.Reader.new() else { assert false; return }
+    let fields = Vec.filled(64, "null")
+    fields[2] = "legacy"
+    fields[15] = "+01.500"
+    fields[21] = "true"
+    fields[29] = "true"
+    fields[48] = "bad"
+    fields[56] = "true"
+    fields[57] = "B&vi;2%AR%A&vi;1%AR%null&vi;1.75%AR%&vi;bad%AR%A&vi;1.25&vi;%AR%"
+    fields[63] = "future"
+    let raw = std.text.join(fields, "%OB%")
+    let raw = "${raw}%OB%"
+    let .Ok(profile) = try reader.load_profile(true, .Some("A B"), .Some(raw.clone())) else { assert false; return }
+    assert profile.get_speed(.None) == 1.5 && profile.last_speed() == 1.0
+    assert profile.set_speed(0, .Some("null"), 2.5) is .Notify
+    assert profile.set_speed(9999, .Some("null"), 2.5) is .Notify
+    assert profile.get_speed(.Some("A")) == 1.25
+    profile.set_last_speed(1.875)
+    assert profile.dispatch(10000).is_none()
+    assert profile.dispatch(19998).is_none()
+    let .Some(saved) = profile.dispatch(19999) else { assert false; return }
+    assert profile.dispatch(19999).is_none()
+    assert profile.get_speed(.Some("null")) == 2.5
+    assert profile.set_speed(20000, .Some("A"), 1.0) is .Notify
+    assert profile.set_mode(20001, .Off) is .Notify
+    let .Ok(other) = try reader.load_profile(true, .Some(""), .None) else { assert false; return }
+    profile = other
+    profile.persist_now(20002)
+    let .Some(global) = profile.dispatch(20002) else { assert false; return }
+    assert global.key == "video_player_data" && global.raw.is_none()
+    assert global.current == 1.0 && global.last == 1.0 && global.named.is_empty() && global.unnamed.is_none()
+    assert saved.key == "A B_video_player_data" && saved.raw == .Some(raw)
+    assert saved.modes.all && saved.modes.video && saved.modes.channel
+    assert saved.current == 1.25
+    assert saved.last == 1.875 && saved.unnamed == .Some(1.75)
+    assert saved.named.len() == 4
+    assert saved.named.contains(("", -1.0)) && saved.named.contains(("null", 2.5))
+    assert saved.named.contains(("A", 1.25)) && saved.named.contains(("B", 2.0))
+}
+
+test "same key reload cancels pending edits and uses the reloaded speeds" {
+    let .Some(reader) = rates.Reader.new() else { assert false; return }
+    let .Ok(profile) = try reader.load_profile(true, .Some("A B"), .None) else { assert false; return }
+    assert profile.set_speed(0, .Some("null"), 3.0) is .Notify
+    let fields = Vec.filled(58, "null")
+    fields[56] = "true"
+    fields[57] = "null&vi;1.75%AR%-1.0%AR%A&vi;1.25%AR%B&vi;2.0%AR%null&vi;2.5"
+    let raw = std.text.join(fields, "%OB%")
+    let .Ok(reloaded) = try reader.load_profile(true, .Some("A B"), .Some(raw.clone())) else { assert false; return }
+    profile = reloaded
+    assert profile.dispatch(10000).is_none()
+    assert profile.get_speed(.Some("null")) == 1.0 && profile.get_speed(.Some("")) == 1.0
+    assert profile.set_speed(10000, .None, 1.0) is .Silent
+    assert profile.dispatch(20000).is_none()
+    assert profile.set_mode(20000, .All) is .Notify
+    assert profile.dispatch(29999).is_none()
+    let .Some(saved) = profile.dispatch(30000) else { assert false; return }
+    assert saved.key == "A B_video_player_data" && saved.raw == .Some(raw)
+    assert saved.modes.all && !saved.modes.video && !saved.modes.channel
+    assert saved.unnamed == .Some(2.5) && saved.named.len() == 2
+    assert saved.named.contains(("A", 1.25)) && saved.named.contains(("B", 2.0))
+}
