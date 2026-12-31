@@ -61,9 +61,53 @@ priv fn renderer(item: std.json.Value, keys: Vec<str>) -> Option<view std.json.V
     .None
 }
 
-pub fn item_title(item: std.json.Value) -> Option<str> {
-    let video = renderer(item, ["gridVideoRenderer", "videoRenderer", "pivotVideoRenderer",
+priv fn video_renderer(item: std.json.Value) -> Option<view std.json.Value> {
+    renderer(item, ["gridVideoRenderer", "videoRenderer", "pivotVideoRenderer",
         "compactVideoRenderer", "reelItemRenderer", "playlistVideoRenderer"])
+}
+
+priv fn playlist_renderer(item: std.json.Value) -> Option<view std.json.Value> {
+    renderer(item, ["gridPlaylistRenderer", "pivotPlaylistRenderer", "compactPlaylistRenderer", "playlistRenderer"])
+}
+
+priv fn channel_renderer(item: std.json.Value) -> Option<view std.json.Value> {
+    renderer(item, ["gridChannelRenderer", "pivotChannelRenderer", "compactChannelRenderer"])
+}
+
+priv fn radio_renderer(item: std.json.Value) -> Option<view std.json.Value> {
+    renderer(item, ["gridRadioRenderer", "pivotRadioRenderer", "compactRadioRenderer", "musicTwoRowItemRenderer"])
+}
+
+@derive(Copy, std.Eq)
+pub enum ItemType { Undefined, Video, Music, Channel, Playlist }
+
+pub fn ItemType.code(kind: ItemType) -> i32 {
+    match kind {
+        .Undefined => -1
+        .Video => 0
+        .Music => 1
+        .Channel => 2
+        .Playlist => 3
+    }
+}
+
+pub fn item_type(item: std.json.Value) -> ItemType {
+    if channel_renderer(item).is_some() { return .Channel }
+    if playlist_renderer(item).is_some() || radio_renderer(item).is_some() { return .Playlist }
+    if video_renderer(item).is_some() { return .Video }
+    if item.get_view("tvMusicVideoRenderer") is .Some(music) && music.is_object() { return .Music }
+    let .Some(content) = field(item.get_view("tileRenderer"), "contentType") else { return .Undefined }
+    let .Some(kind) = content.as_str_view() else { return .Undefined }
+    match kind {
+        "TILE_CONTENT_TYPE_CHANNEL" => .Channel
+        "TILE_CONTENT_TYPE_PLAYLIST" => .Playlist
+        "TILE_CONTENT_TYPE_VIDEO" => .Video
+        _ => .Undefined
+    }
+}
+
+pub fn item_title(item: std.json.Value) -> Option<str> {
+    let video = video_renderer(item)
     let title = text(field(video, "title"))
     if title.is_some() { return title }
     let headline = text(field(video, "headline"))
@@ -72,13 +116,11 @@ pub fn item_title(item: std.json.Value) -> Option<str> {
     if music.is_some() { return music }
     let tile = tile_title(item.get_view("tileRenderer"))
     if tile.is_some() { return tile }
-    let playlist = text(field(renderer(item, ["gridPlaylistRenderer", "pivotPlaylistRenderer",
-        "compactPlaylistRenderer", "playlistRenderer"]), "title"))
+    let playlist = text(field(playlist_renderer(item), "title"))
     if playlist.is_some() { return playlist }
-    let channel = text(field(renderer(item, ["gridChannelRenderer", "pivotChannelRenderer", "compactChannelRenderer"]), "title"))
+    let channel = text(field(channel_renderer(item), "title"))
     if channel.is_some() { return channel }
-    let radio = text(field(renderer(item, ["gridRadioRenderer", "pivotRadioRenderer",
-        "compactRadioRenderer", "musicTwoRowItemRenderer"]), "title"))
+    let radio = text(field(radio_renderer(item), "title"))
     if radio.is_some() { return radio }
     let overlay = field(item.get_view("shortsLockupViewModel"), "overlayMetadata")
     let shorts = text(field(overlay, "primaryText"))

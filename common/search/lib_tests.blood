@@ -131,3 +131,65 @@ test "pivot channel and radio precede compact and two-row music follows radio" {
     {"musicTwoRowItemRenderer":{"title":{"content":"music"}}}
     """)?) == .Some("music")
 }
+
+test "renderer presence determines the media code even without text" {
+    for key in ["gridVideoRenderer", "videoRenderer", "pivotVideoRenderer", "compactVideoRenderer",
+        "reelItemRenderer", "playlistVideoRenderer"] {
+        assert item_type(std.json.Value.parse("{\"$key\":{}}")?).code() == 0
+    }
+    assert item_type(std.json.Value.parse("{\"tvMusicVideoRenderer\":{}}")?).code() == 1
+    for key in ["gridChannelRenderer", "pivotChannelRenderer", "compactChannelRenderer"] {
+        assert item_type(std.json.Value.parse("{\"$key\":{}}")?).code() == 2
+    }
+    for key in ["gridPlaylistRenderer", "pivotPlaylistRenderer", "compactPlaylistRenderer", "playlistRenderer",
+        "gridRadioRenderer", "pivotRadioRenderer", "compactRadioRenderer", "musicTwoRowItemRenderer"] {
+        assert item_type(std.json.Value.parse("{\"$key\":{}}")?).code() == 3
+    }
+}
+
+test "channel beats playlist and radio while video supplies the title" {
+    let item = std.json.Value.parse("""
+    {"pivotChannelRenderer":{},"playlistRenderer":{},"gridRadioRenderer":{},"videoRenderer":{"title":{"content":"v"}}}
+    """)?
+    assert item_type(item) == .Channel
+    assert item_title(item) == .Some("v")
+    for key in ["compactPlaylistRenderer", "musicTwoRowItemRenderer"] {
+        assert item_type(std.json.Value.parse("{\"$key\":{},\"videoRenderer\":{}}")?) == .Playlist
+    }
+}
+
+test "video beats music and music beats tile regardless of title" {
+    let item = std.json.Value.parse("""
+    {"videoRenderer":{},"tvMusicVideoRenderer":{"primaryText":{"content":"m"}}}
+    """)?
+    assert item_type(item) == .Video
+    assert item_title(item) == .Some("m")
+    assert item_type(std.json.Value.parse("""
+    {"tvMusicVideoRenderer":{},"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_CHANNEL"}}
+    """)?) == .Music
+}
+
+test "only declared video channel and playlist tiles have types" {
+    assert item_type(std.json.Value.parse("""
+    {"videoRenderer":null,"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_VIDEO"}}
+    """)?) == .Video
+    assert item_type(std.json.Value.parse("""
+    {"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_CHANNEL"}}
+    """)?) == .Channel
+    assert item_type(std.json.Value.parse("""
+    {"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_PLAYLIST"}}
+    """)?) == .Playlist
+    for tile in ["{}", "{\"contentType\":null}", "{\"contentType\":1}", "{\"contentType\":\"TILE_CONTENT_TYPE_EDU\"}"] {
+        assert item_type(std.json.Value.parse("{\"tileRenderer\":$tile}")?) == .Undefined
+    }
+}
+
+test "lockups and unsupported wrappers have undefined type" {
+    assert item_type(.Null).code() == -1
+    for key in ["lockupViewModel", "shortsLockupViewModel", "continuationItemRenderer", "channelRenderer"] {
+        assert item_type(std.json.Value.parse("{\"$key\":{}}")?) == .Undefined
+    }
+    assert item_type(std.json.Value.parse("""
+    {"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_PLAYLIST"}}
+    """)?) == .Undefined
+}
