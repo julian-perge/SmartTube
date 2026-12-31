@@ -1,0 +1,85 @@
+namespace number_seek
+
+test "saved subtitle keeps null and empty text distinct across two saves" {
+    let first = "2,2,null,null,-1,-1,-1.0,null,false,-1,false,false"
+    let second = "2,2,,,-1,-1,-1.0,,false,-1,false,false"
+    let record = PlayerRecord.parse("0%OB%1%OB%2%OB%3%OB%4%OB%5%OB%6%OB%7%OB%8%OB%${first}%OB%${second}%OB%${first}")
+    for index in 9u64..12 {
+        let spec = if index == 10 { second } else { first }
+        let decoded = read_format_spec(record.field(index))
+        assert decoded.raw == .Some(spec)
+        let .Decoded(fields) = decoded.outcome else { assert false; return }
+        let text: Option<str> = if index == 10 { .Some("") } else { .None }
+        assert fields.id == text && fields.codecs == text && fields.language == text
+        assert fields.type_code == 2 && fields.renderer_index == 2
+        assert fields.width == -1 && fields.height == -1 && fields.bitrate == -1
+        assert fields.frame_rate == -1.0
+        assert !fields.is_preset && !fields.is_drc && !fields.is_vb
+    }
+}
+
+test "format arity is checked after removing Java trailing empty fields" {
+    let missing = read_format_spec(.None)
+    assert missing.raw.is_none() && missing.outcome is .Missing
+    let prefix = "0,1,id,codec,1920,1080,59.94,en,true"
+    let rejected: Vec<(str, u64)> = [
+        ("", 1), (" ", 1), ("null", 1), (",,,", 0), (prefix.clone(), 9), ("${prefix},,", 9),
+        ("${prefix},123", 10), ("${prefix},123,false,false,extra,,", 13)
+    ]
+    for (spec, count) in rejected {
+        let record = read_format_spec(.Some(spec))
+        assert record.raw == .Some(spec.clone())
+        let .RejectedArity(actual) = record.outcome else { assert false; return }
+        assert actual == count
+    }
+    for spec in ["${prefix},123,TrUe", "${prefix},123,TrUe,,,"] {
+        let record = read_format_spec(.Some(spec))
+        assert record.raw == .Some(spec.clone())
+        let .Decoded(fields) = record.outcome else { assert false; return }
+        assert fields.is_preset && fields.is_drc && !fields.is_vb
+    }
+}
+
+test "format reader keeps independent field values before reconstruction" {
+    let spec = "99,+1,NULL,av01,2147483647,-2147483648,59.94,ja, true ,+320000,TRUE,TrUe,,"
+    let record = read_format_spec(.Some(spec))
+    let .Decoded(fields) = record.outcome else { assert false; return }
+    assert record.raw == .Some(spec)
+    assert fields.type_code == 99 && fields.renderer_index == 1
+    assert fields.id == .Some("NULL") && fields.codecs == .Some("av01") && fields.language == .Some("ja")
+    assert fields.width == 2147483647 && fields.height == -2147483648 && fields.bitrate == 320000
+    assert fields.frame_rate.to_bits() == 0x426fc28f
+    assert !fields.is_preset && fields.is_drc && fields.is_vb
+}
+
+test "format reader applies known ASCII fallbacks and preserves float rounding" {
+    let fallback = read_format_spec(.Some(" 2,3.0,id,codec,2147483648,,1e2,en,no,-2147483649,false,true"))
+    let .Decoded(fields) = fallback.outcome else { assert false; return }
+    assert fields.type_code == -1 && fields.renderer_index == -1
+    assert fields.width == -1 && fields.height == -1 && fields.bitrate == -1
+    assert fields.frame_rate == -1.0
+    for (rate, expected) in [("-.0", 0x80000000u32), ("+.5", 0x3f000000), ("1.", 0xbf800000),
+                             ("1.000000059604644775390625000001", 0x3f800001)] {
+        let spec = "0,0,id,codec,1,1,${rate},en,false,0,false,false"
+        let record = read_format_spec(.Some(spec))
+        let .Decoded(fields) = record.outcome else { assert false; return }
+        assert fields.frame_rate.to_bits() == expected
+    }
+}
+
+test "format reader retains unsupported numeric tokens and checks arity first" {
+    let fields: Vec<str> = ["0", "1", "id", "codec", "20", "30", "12.5", "日本語", "false", "500", "false", "false"]
+    for index in [0u64, 1, 4, 5, 6, 9] {
+        let tokens = fields.clone()
+        tokens[index] = "２"
+        let spec = std.text.join(tokens, ",")
+        let record = read_format_spec(.Some(spec))
+        assert record.raw == .Some(spec)
+        let .UnsupportedConversion(actual) = record.outcome else { assert false; return }
+        assert actual == index
+    }
+    assert read_format_spec(.Some("２,,,,,,,,false")).outcome is .RejectedArity(9)
+    let overflow = "0,1,id,codec,20,30,1000000000000000000000000000000000000000,en,false,500,false,false"
+    let record = read_format_spec(.Some(overflow))
+    assert record.raw == .Some(overflow) && record.outcome is .UnsupportedConversion(6)
+}

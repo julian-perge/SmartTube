@@ -76,6 +76,14 @@ Pass the selected profile's `video_player_data` to [`read_player_data`](../commo
 
 Use `len()` and `field(index)` for the zero-based positions that Java reads. Empty text and text made up entirely of characters through U+0020 have no fields. Otherwise the reader splits on the literal `%OB%`, keeps empty positions inside the record and drops trailing empty fields. An out-of-range lookup returns `None`. Keep the original text for migration because joining these fields cannot recover every delimiter.
 
+## Saved format records
+
+Pass one saved video, audio or subtitle specification from player field 9, 10 or 11 to [read_format_spec](../common/blood/format_record.blood). Keep the raw text alongside the result. The reader stops before track construction, so the stored type and renderer index remain separate.
+
+The original discards trailing empty fields. It appends only one field to an older record and then requires twelve. Nine and ten fields therefore fail. Eleven fields default voice boost to false. A literal null in an ID, codec or language slot differs from an empty string.
+
+Missing input, rejected field counts and unsupported conversions have separate outcomes. Non-ASCII numeric text and a frame rate that overflows to infinity require the original reader. Keep Android responsible for storage, track reconstruction and defaults. Removing both format_record files leaves that path unchanged.
+
 ## Subtitle text
 
 Use one [SubtitlePresentation](../common/blood/subtitles.blood) per subtitle manager. Call `on_cues` with the selected text cues in callback order. A cue ending in a space or line feed updates the previous text without emitting a cue. Other cues remove repeated text using that state. The view keeps the last emitted result.

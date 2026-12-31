@@ -1,0 +1,101 @@
+namespace number_seek
+
+pub struct FormatFields {
+    pub type_code: i32
+    pub renderer_index: i32
+    pub id: Option<str>
+    pub codecs: Option<str>
+    pub width: i32
+    pub height: i32
+    pub frame_rate: f32
+    pub language: Option<str>
+    pub is_preset: bool
+    pub bitrate: i32
+    pub is_drc: bool
+    pub is_vb: bool
+}
+
+pub enum FormatOutcome {
+    Missing
+    RejectedArity(u64)
+    UnsupportedConversion(u64)
+    Decoded(FormatFields)
+}
+
+pub struct FormatRecord {
+    pub raw: Option<str>
+    pub outcome: FormatOutcome
+}
+
+@derive(Copy)
+priv struct UnsupportedFormatNumber { index: u64 }
+
+priv fn format_text(token: str) -> Option<str> {
+    if token == "null" { .None } else { .Some(token.clone()) }
+}
+
+priv fn format_int(token: str, index: u64) -> i32 fails { UnsupportedFormatNumber } {
+    if !std.text.is_ascii(token) { fail UnsupportedFormatNumber { index } }
+    std.num.parse_i32(token) ?? -1
+}
+
+priv fn format_decimal(token: str) -> bool {
+    let size = token.len()
+    if size == 0 || !std.text.is_ascii_digit(token.byte(size - 1)) { return false }
+    let start: u64 = if token.starts_with("-") || token.starts_with("+") { 1 } else { 0 }
+    let dot = false
+    for i in start..size {
+        let byte = token.byte(i)
+        if byte == '.' && !dot {
+            dot = true
+        } else if !std.text.is_ascii_digit(byte) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn format_float(token: str, index: u64) -> f32 fails { UnsupportedFormatNumber } {
+    if !std.text.is_ascii(token) { fail UnsupportedFormatNumber { index } }
+    if !format_decimal(token) { return -1.0 }
+    let value = std.num.parse_f32(token) catch {
+        std.Malformed { .. } => { fail UnsupportedFormatNumber { index } }
+    }
+    if !value.is_finite() { fail UnsupportedFormatNumber { index } }
+    value
+}
+
+priv fn decode_format_fields(fields: Vec<str>, count: u64) -> FormatOutcome fails { UnsupportedFormatNumber } {
+    .Decoded(FormatFields {
+        type_code: format_int(fields[0], 0)?,
+        renderer_index: format_int(fields[1], 1)?,
+        id: format_text(fields[2]),
+        codecs: format_text(fields[3]),
+        width: format_int(fields[4], 4)?,
+        height: format_int(fields[5], 5)?,
+        frame_rate: format_float(fields[6], 6)?,
+        language: format_text(fields[7]),
+        is_preset: std.text.eq_ignore_ascii_case(fields[8], "true"),
+        bitrate: format_int(fields[9], 9)?,
+        is_drc: std.text.eq_ignore_ascii_case(fields[10], "true"),
+        is_vb: count == 12 && std.text.eq_ignore_ascii_case(fields[11], "true")
+    })
+}
+
+pub fn read_format_spec(spec: Option<view str>) -> FormatRecord {
+    let .Some(source) = spec else { return FormatRecord { raw: .None, outcome: .Missing } }
+    let raw = source.to_owned()
+    let fields = raw.split(",")
+    let count = fields.len()
+    if !raw.is_empty() {
+        while count > 0 && fields[count - 1].is_empty() { count -= 1 }
+    }
+    let outcome: FormatOutcome = if count == 11 || count == 12 {
+        decode_format_fields(fields, count) catch {
+            UnsupportedFormatNumber { index } => .UnsupportedConversion(index)
+        }
+    } else {
+        .RejectedArity(count)
+    }
+    FormatRecord { raw: .Some(move raw), outcome }
+}
