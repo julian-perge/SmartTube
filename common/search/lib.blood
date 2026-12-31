@@ -62,7 +62,8 @@ priv fn renderer(item: std.json.Value, keys: Vec<str>) -> Option<view std.json.V
 }
 
 pub fn item_title(item: std.json.Value) -> Option<str> {
-    let video = renderer(item, ["gridVideoRenderer", "videoRenderer", "compactVideoRenderer"])
+    let video = renderer(item, ["gridVideoRenderer", "videoRenderer", "pivotVideoRenderer",
+        "compactVideoRenderer", "reelItemRenderer", "playlistVideoRenderer"])
     let title = text(field(video, "title"))
     if title.is_some() { return title }
     let headline = text(field(video, "headline"))
@@ -71,11 +72,13 @@ pub fn item_title(item: std.json.Value) -> Option<str> {
     if music.is_some() { return music }
     let tile = tile_title(item.get_view("tileRenderer"))
     if tile.is_some() { return tile }
-    let playlist = text(field(item.get_view("playlistRenderer"), "title"))
+    let playlist = text(field(renderer(item, ["gridPlaylistRenderer", "pivotPlaylistRenderer",
+        "compactPlaylistRenderer", "playlistRenderer"]), "title"))
     if playlist.is_some() { return playlist }
-    let channel = text(field(renderer(item, ["gridChannelRenderer", "compactChannelRenderer"]), "title"))
+    let channel = text(field(renderer(item, ["gridChannelRenderer", "pivotChannelRenderer", "compactChannelRenderer"]), "title"))
     if channel.is_some() { return channel }
-    let radio = text(field(renderer(item, ["gridRadioRenderer", "compactRadioRenderer"]), "title"))
+    let radio = text(field(renderer(item, ["gridRadioRenderer", "pivotRadioRenderer",
+        "compactRadioRenderer", "musicTwoRowItemRenderer"]), "title"))
     if radio.is_some() { return radio }
     let overlay = field(item.get_view("shortsLockupViewModel"), "overlayMetadata")
     let shorts = text(field(overlay, "primaryText"))

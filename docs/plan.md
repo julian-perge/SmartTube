@@ -108,6 +108,8 @@ Pass a parsed shelf or item to [`shelf_title` or `item_title`](../common/search/
 
 For a shelf, [WatchNextHelper](../MediaServiceCore/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/next/v2/gen/WatchNextHelper.kt#L130) tries the shelf itself, its header and the header's avatar. For an item, [CommonHelper](../MediaServiceCore/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/common/models/gen/CommonHelper.kt#L294) checks video, music, tile, playlist, channel, radio, Shorts and regular lockup titles in that order. Choose the item type separately. A channel can determine the type while a video supplies the title.
 
+Within one family, use the first renderer present. If it has no title, move to the next family. For example, an empty grid playlist object prevents a plain playlist from supplying the title. A channel can still supply it.
+
 Compare the two selectors against the original converter and adapters offline. A previous signed-out search captured two shelves and 111 items. The comparison input omitted title sources, so all 113 titles still need a complete live comparison. Keep the original search path in place.
 
 ## MP4 segment index

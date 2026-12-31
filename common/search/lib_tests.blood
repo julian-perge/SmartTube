@@ -89,3 +89,45 @@ test "duplicate keys keep the last value even when empty" {
     """)?
     assert item_title(item) == .Some("two!")
 }
+
+test "pivot video, reel headline and playlist video follow video order" {
+    assert item_title(std.json.Value.parse("""
+    {"pivotVideoRenderer":{"title":{"content":"pivot"}},"compactVideoRenderer":{"title":{"content":"compact"}}}
+    """)?) == .Some("pivot")
+    assert item_title(std.json.Value.parse("""
+    {"reelItemRenderer":{"headline":{"content":"reel"}},"playlistVideoRenderer":{"title":{"content":"clip"}}}
+    """)?) == .Some("reel")
+    assert item_title(std.json.Value.parse("""
+    {"playlistVideoRenderer":{"title":{"content":"clip"}},"playlistRenderer":{"title":{"content":"list"}}}
+    """)?) == .Some("clip")
+}
+
+test "playlist titles try grid, pivot, compact and plain in order" {
+    let plain = """
+    "playlistRenderer":{"title":{"content":"plain"}}
+    """
+    let compact = """
+    "compactPlaylistRenderer":{"title":{"content":"compact"}},$plain
+    """
+    let pivot = """
+    "pivotPlaylistRenderer":{"title":{"content":"pivot"}},$compact
+    """
+    assert item_title(std.json.Value.parse("""
+    {"gridPlaylistRenderer":{"title":{"content":"grid"}},$pivot}
+    """)?) == .Some("grid")
+    assert item_title(std.json.Value.parse("{$pivot}")?) == .Some("pivot")
+    assert item_title(std.json.Value.parse("{$compact}")?) == .Some("compact")
+    assert item_title(std.json.Value.parse("{$plain}")?) == .Some("plain")
+}
+
+test "pivot channel and radio precede compact and two-row music follows radio" {
+    assert item_title(std.json.Value.parse("""
+    {"pivotChannelRenderer":{"title":{"content":"channel"}},"compactChannelRenderer":{"title":{"content":"compact"}}}
+    """)?) == .Some("channel")
+    assert item_title(std.json.Value.parse("""
+    {"pivotRadioRenderer":{"title":{"content":"radio"}},"compactRadioRenderer":{"title":{"content":"compact"}}}
+    """)?) == .Some("radio")
+    assert item_title(std.json.Value.parse("""
+    {"musicTwoRowItemRenderer":{"title":{"content":"music"}}}
+    """)?) == .Some("music")
+}
