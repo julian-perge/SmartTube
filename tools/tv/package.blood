@@ -1,1 +1,1 @@
-Package { name: "tv", entry: "tv.main", deps: [Dep { name: "xml", source: .Blood }] }
+Package { name: "tv", entry: "tv.main", deps: [Dep { name: "xml", source: .Blood }, Dep { name: "image", source: .Blood }] }

@@ -10,6 +10,7 @@ priv fn require(ok: bool, reason: str) fails { Invalid } {
 }
 
 priv struct Trial {
+    priv playback: bool,
     priv dir: str,
     priv serial: str,
     priv avd: str,
@@ -22,14 +23,14 @@ priv fn validate_text(data: str, name: str) fails { Invalid } {
     require(!data.contains("\u{fffd}"), "invalid text at $name")?
 }
 
-priv fn observe(t: Trial, name: str, args: Vec<str>) -> str
-    needs { std.sys.Process, std.sys.Fs } fails { Invalid, std.sys.IoError } {
-    let path = "${t.dir}/$name"
-    if t.adb.is_empty() {
-        let saved = std.sys.Fs.read_text(path) catch { _ => fail Invalid { reason: "cannot read $name" } }
-        validate_text(saved, name)?
-        return saved.trim()
-    }
+priv fn saved(t: Trial, name: str) -> str needs { std.sys.Fs } fails { Invalid } {
+    let data = std.sys.Fs.read_text("${t.dir}/$name") catch { _ => fail Invalid { reason: "cannot read $name" } }
+    validate_text(data, name)?
+    data.trim()
+}
+
+priv fn adb_output(t: Trial, name: str, args: Vec<str>) -> str
+    needs { std.sys.Process } fails { Invalid, std.sys.IoError } {
     let cmd = std.sys.command(t.adb)
     cmd.env = .Some(["LC_ALL=C"])
     cmd.timeout_ns = 30000000000
@@ -39,8 +40,15 @@ priv fn observe(t: Trial, name: str, args: Vec<str>) -> str
     let out = std.sys.Process.run_status(cmd)?
     require(!out.timed_out && out.status is .Code { code: 0 }, "adb failed at $name")?
     validate_text(out.stdout, name)?
-    std.sys.write_text(path, out.stdout)?
-    out.stdout.trim()
+    out.stdout
+}
+
+priv fn observe(t: Trial, name: str, args: Vec<str>) -> str
+    needs { std.sys.Process, std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    if t.adb.is_empty() { return saved(t, name)? }
+    let data = adb_output(t, name, args)?
+    std.sys.write_text("${t.dir}/$name", data)?
+    data.trim()
 }
 
 priv fn identify(t: Trial) needs { std.sys.Process, std.sys.Fs } fails { Invalid, std.sys.IoError } {
@@ -51,18 +59,22 @@ priv fn identify(t: Trial) needs { std.sys.Process, std.sys.Fs } fails { Invalid
         "getprop sys.boot_completed", "wm size", "wm density",
     ], "; ")
     let profile = observe(t, "profile", ["shell", probe])?
-    require(profile == "${t.avd}\n34\narm64-v8a\nfeature:android.software.leanback_only\n1\nPhysical size: 1920x1080\nPhysical density: 320", "wrong TV profile or incomplete boot")?
-    let package = observe(t, "package", ["shell", "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER $APP"])?
+    let screen = if t.playback { "1280x720\nPhysical density: 213" } else { "1920x1080\nPhysical density: 320" }
+    require(profile == "${t.avd}\n34\narm64-v8a\nfeature:android.software.leanback_only\n1\nPhysical size: $screen", "wrong TV profile or incomplete boot")?
+    let app = if t.playback { PROBE } else { APP }
+    let activity = if t.playback { PLAYER } else { "$APP/$UI.main.SplashActivity" }
+    let package = observe(t, "package", ["shell", "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER $app"])?
     let resolver = package.lines()
     require((resolver.len() == 1 || (resolver.len() == 2 && resolver[0].starts_with("priority="))) &&
-        resolver[resolver.len() - 1] == "$APP/$UI.main.SplashActivity", "wrong launcher package")?
-    let digest = observe(t, "digest", ["shell", r#"p=$(pm path app.smarttube.fdroid) && sha256sum < "${p#package:}""#])?
+        resolver[resolver.len() - 1] == activity, "wrong launcher package")?
+    let digest = observe(t, "digest", ["shell", r#"p=$(pm path PACKAGE) && sha256sum < "${p#package:}""#.replace("PACKAGE", app)])?
     require(digest == "${t.digest}  -", "wrong installed digest")?
 }
 
 priv fn drive(t: Trial) -> str needs { std.sys.Process, std.sys.Fs } fails { Invalid, std.sys.IoError } {
     if !t.adb.is_empty() { std.sys.Fs.create_dir_mode(t.dir, 0o700)? }
     identify(t)?
+    if t.playback { return playback(t)? }
     let launch = launch_times(observe(t, "launch", ["shell", "am start -W -S -n $APP/$UI.main.SplashActivity"])?)?
     let window = "dumpsys window | grep mCurrentFocus"
     foreground(observe(t, "window", ["shell", "sleep 3; $window"])?)?
@@ -82,9 +94,9 @@ priv fn drive(t: Trial) -> str needs { std.sys.Process, std.sys.Fs } fails { Inv
 }
 
 priv fn arguments(args: Vec<str>) -> Trial fails { Invalid } {
-    let usage = "tv capture DIR SERIAL AVD SHA256 /absolute/path/to/adb | tv replay DIR SERIAL AVD SHA256"
-    require((args.len() == 6 && args[0] == "capture" && args[5].starts_with("/") && args[5].ends_with("/adb")) ||
-        (args.len() == 5 && args[0] == "replay"), usage)?
+    let usage = "tv capture|capture-player DIR SERIAL AVD SHA256 /absolute/path/to/adb | tv replay|replay-player DIR SERIAL AVD SHA256"
+    require((args.len() == 6 && (args[0] == "capture" || args[0] == "capture-player") && args[5].starts_with("/") && args[5].ends_with("/adb")) ||
+        (args.len() == 5 && (args[0] == "replay" || args[0] == "replay-player")), usage)?
     let port = count(std.text.strip_prefix(args[2], "emulator-") ?? "", "emulator port")?
     require(port >= 5554 && port <= 5682 && port % 2 == 0, "expected emulator serial")?
     require(!args[1].is_empty() && !args[3].is_empty(), usage)?
@@ -93,7 +105,7 @@ priv fn arguments(args: Vec<str>) -> Trial fails { Invalid } {
         require(std.text.is_ascii_alnum(b) || b == 45 || b == 95 || b == 46, "invalid AVD name")?
     }
     require(args[4].len() == 64 && (try std.enc.hex_decode_vec(args[4])).is_ok(), "expected SHA-256")?
-    Trial { dir: args[1].clone(), serial: args[2].clone(), avd: args[3].clone(), digest: args[4].clone(), adb: args.get_cloned(5) ?? "" }
+    Trial { playback: args[0].ends_with("-player"), dir: args[1].clone(), serial: args[2].clone(), avd: args[3].clone(), digest: args[4].clone(), adb: args.get_cloned(5) ?? "" }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio } {
