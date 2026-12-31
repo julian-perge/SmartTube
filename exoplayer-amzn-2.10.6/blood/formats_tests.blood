@@ -1,0 +1,83 @@
+namespace sidx
+
+priv fn dash_format(tag: i32, codec: str, language: Option<str>, height: FormatMetric, bitrate: FormatMetric) -> DashFormat {
+    DashFormat { has_url: true, has_global_segments: false, tag: .Some(tag), codec: codec.clone(), language: language.clone(), height, bitrate }
+}
+
+test "DASH video sets rank by height then bitrate and keep original indices" {
+    let formats = [
+        dash_format(51, "avc1.640033", .None, 1080, 500),
+        dash_format(52, "vp9", .None, 1080, 900),
+        dash_format(53, "av01.0.08M", .Some("en"), 1080, 600),
+        dash_format(54, "vp09.00", .None, 2160, 100),
+        dash_format(55, "avc3", .None, 720, 2147483647),
+        dash_format(56, "avc", .None, 2147483647, 0),
+        dash_format(57, "mp4a", .None, 0, 100),
+    ]
+    assert select_dash_formats(formats, .Mp4Video) == [5u64, 2, 0, 4]
+    assert select_dash_formats(formats, .WebmVideo) == [3u64, 1]
+}
+
+test "DASH video ties keep the first input across codecs in either order" {
+    let avc = dash_format(706, "avc1", .None, 1080, 900)
+    let av1 = dash_format(707, "av01", .None, 1080, 900)
+    let lower = dash_format(708, "avc3", .None, 720, 900)
+    let forward = [lower.clone(), avc.clone(), av1.clone()]
+    let reverse = [av1, avc, lower]
+    assert select_dash_formats(forward, .Mp4Video) == [1u64, 0]
+    assert select_dash_formats(reverse, .Mp4Video) == [0u64, 2]
+}
+
+test "DASH audio preserves exact language keys and maps null to default" {
+    let formats = [
+        dash_format(60, "opus", .None, 0, 100),
+        dash_format(61, "vorbis", .Some("default"), 0, 100),
+        dash_format(62, "vorbis", .Some("default"), 0, 200),
+        dash_format(63, "opus", .Some(""), 0, 100),
+        dash_format(64, "mp4a.40.2", .Some("en"), 0, 100),
+        dash_format(65, "ec-3", .Some("en"), 0, 200),
+        dash_format(66, "ac-3", .Some("EN"), 0, 100),
+        dash_format(67, "ac-3", .Some("en"), 1, 1),
+        dash_format(68, "mp4a", .None, 0, 0),
+    ]
+    assert select_dash_formats(formats, .WebmAudio { language: .None }) == [2u64, 0]
+    assert select_dash_formats(formats, .WebmAudio { language: .Some("default") }) == [2u64, 0]
+    assert select_dash_formats(formats, .WebmAudio { language: .Some("") }) == [3u64]
+    assert select_dash_formats(formats, .Mp4Audio { language: .Some("en") }) == [7u64, 5, 4]
+    assert select_dash_formats(formats, .Mp4Audio { language: .Some("EN") }) == [6u64]
+    assert select_dash_formats(formats, .Mp4Audio { language: .None }) == [8u64]
+    assert select_dash_formats(formats, .Mp4Audio { language: .Some("") }).is_empty()
+    assert select_dash_formats(formats, .WebmAudio { language: .Some("en") }).is_empty()
+}
+
+test "DASH excludes missing fields, low tags and global segment formats" {
+    let no_url = dash_format(51, "avc", .None, 1080, 100)
+    no_url.has_url = false
+    let no_tag = dash_format(51, "avc", .None, 1080, 100)
+    no_tag.tag = .None
+    let global = dash_format(51, "avc", .None, 1080, 100)
+    global.has_global_segments = true
+    let formats = [
+        no_url, no_tag, global,
+        dash_format(50, "avc", .None, 1080, 100),
+        dash_format(51, "avc", .None, 0, 0),
+        dash_format(-1, "avc", .None, 1080, 100),
+    ]
+    assert select_dash_formats(formats, .Mp4Video) == [4u64]
+    assert select_dash_formats([], .Mp4Video).is_empty()
+}
+
+test "DASH codec prefixes are case sensitive and anchored" {
+    let formats = [
+        dash_format(51, "AVC1", .None, 0, 0),
+        dash_format(51, " vp9", .None, 0, 0),
+        dash_format(51, "xav01", .None, 0, 0),
+        dash_format(51, "", .None, 0, 0),
+        dash_format(51, "Opus", .None, 0, 0),
+        dash_format(51, "MP4A", .None, 0, 0),
+    ]
+    assert select_dash_formats(formats, .Mp4Video).is_empty()
+    assert select_dash_formats(formats, .WebmVideo).is_empty()
+    assert select_dash_formats(formats, .WebmAudio { language: .None }).is_empty()
+    assert select_dash_formats(formats, .Mp4Audio { language: .None }).is_empty()
+}

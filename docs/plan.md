@@ -138,6 +138,16 @@ Within one family, use the first renderer present. If it has no title, move to t
 
 Compare the two selectors against the original converter and adapters offline. A previous signed-out search captured two shelves and 111 items. The comparison input omitted title sources, so all 113 titles still need a complete live comparison. Keep the original search path in place.
 
+## DASH format selection
+
+For an ordinary on-demand stream, [select_dash_formats](../exoplayer-amzn-2.10.6/blood/formats.blood) returns the original input indices for one MP4 or WebM video or audio set. Pass the extracted codec string, numeric tag and nonnegative height and bitrate. Set `has_url` for any non-null URL, including an empty string. Formats without a URL or a tag above 50 are skipped.
+
+Request audio separately for each language. A missing language shares the key `default`. An empty language is a different key. Language does not split a video set.
+
+Higher resolution comes first, then higher bitrate. If both values match, the earlier input wins even if the codec or frame rate differs. A repeated tag with a different bitrate can survive twice.
+
+Keep the original parser for raw fields, malformed values, negative metrics, global segment lists and manifest construction. The selector excludes formats marked with global segments. It does not order language groups or choose a playback quality. Removing the selector and its tests leaves the app unchanged.
+
 ## MP4 segment index
 
 Run `blood test` in [exoplayer-amzn-2.10.6/blood](../exoplayer-amzn-2.10.6/blood/). The original player still handles playback. The reader and its CI step can be removed independently.
