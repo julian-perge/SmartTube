@@ -46,6 +46,7 @@ The [plan](plan.md) starts with SmartTube 33.07 at `a4e27f4b`. M0 and M1 are ope
 | [Video track comparisons](plan.md#video-track-comparisons) | Blood checks a candidate against a preset or saved format and ranks pairs offline. The original manager still selects from ordered groups and applies overrides. |
 | [Ordered video groups](plan.md#ordered-video-groups) | Blood selects a group and track from supplied video candidates offline. Android still filters the input and applies the result. |
 | [DASH format selection](plan.md#dash-format-selection) | The offline selector orders one video or audio set at a time. The original parser still builds manifests and the player still selects tracks. |
+| [DASH seek ranges](plan.md#dash-seek-ranges) | Blood combines the first representation indexes for one period. The original player still supplies manifest updates and live timing. |
 | [Finite DASH indexes](plan.md#finite-dash-indexes) | Blood matched 59 lookups and 27 start and duration pairs for fixed templates and expanded timelines. The comparison excludes XML parsing and live updates. |
 | [Frame release times](plan.md#computing-release-times) | The offline clock computes a release time with or without a supplied refresh sample. The player still uses the original helper. Missing and late pictures remain open. |
 | TV search | On API 34 the original provider started without the launcher. Two DEX-free controls failed. One lacked the declared class and the stock suggestions provider lacked its required configuration. |
