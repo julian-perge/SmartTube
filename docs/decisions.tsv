@@ -1,6 +1,7 @@
 ts	phase	decision	why	evidence	result
 2027-01-01T09:52:00Z	M5	Measure intent delivery separately from routing	A running process can host a new activity or reuse the previous one	plan.md#fire-tv-intent-delivery	Keep the original entry points until repeated launches preserve both actions in order
 2027-01-01T05:28:30Z	M1	Target AFTSSS on PS7718.5828N for the first delivery	The replacement Fire TV Stick has a different build with the same API 28 and ARMv7 ABI	plan.md#what-has-to-pass, STATUS.md	Keep the pinned source and all guards. Record earlier AFTKA results separately.
+2027-01-01T10:23:00Z	M4	Keep the renderer clock separate from the sink clock	The renderer can reject a backwards reading and reads once before pause	plan.md#audio-renderer-position	Use a supplied sink to check the order of calls
 2027-01-01T03:18:35Z	M1	Test timed video in a dedicated Fire TV package	The shared number-key path needs an installed ARMv7 check without changing Stable	tools/player/fire/README.md, plan.md#fire-tv-timed-video	Keep the existing ARM64 diagnostic and all original variants
 2027-01-01T02:09:35Z	M1	Deliver the full port first on Fire TV AFTKA API 28	The device accepts 32-bit ARM and the pinned source defines the required features	plan.md#what-has-to-pass, STATUS.md	Defer other configurations and preserve their original builds and checks
 2026-12-31T01:19:14Z	M0	Freeze the original before porting	Keep identical inputs for both implementations	a4e27f4b, .gitmodules, settings.gradle	Reference APKs built for stfdroidDebug

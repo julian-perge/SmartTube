@@ -1,0 +1,101 @@
+namespace sidx
+
+priv fn ignore_sink_action() {}
+
+priv fn unexpected_position_read(ended: bool) -> i64 {
+    assert false
+    0
+}
+
+test "renderer position ignores decode-only buffers and tests the strict threshold once" {
+    let renderer = RendererPosition.new()
+    renderer.queue_input(2000000, false)
+    assert renderer.position_us(false, unexpected_position_read) == 0
+    for (time_us, expected) in [
+        (499999i64, 0i64), (500000, 0), (500001, 500001),
+        (-499999, 0), (-500000, 0), (-500001, -500001),
+    ] {
+        renderer.reset_position(0, ignore_sink_action)
+        renderer.queue_input(2000000, true)
+        assert renderer.position_us(false, unexpected_position_read) == 0
+        renderer.queue_input(time_us, false)
+        assert renderer.position_us(false, unexpected_position_read) == expected
+        renderer.queue_input(3000000, false)
+        assert renderer.position_us(false, unexpected_position_read) == expected
+    }
+}
+
+test "renderer first buffer uses Java long wrapping including the minimum absolute value" {
+    let renderer = RendererPosition.new()
+    renderer.reset_position(0, ignore_sink_action)
+    renderer.queue_input(std.i64.MIN, false)
+    assert renderer.position_us(false, unexpected_position_read) == 0
+    renderer.queue_input(1000000, false)
+    assert renderer.position_us(false, unexpected_position_read) == 0
+
+    renderer.reset_position(std.i64.MAX, ignore_sink_action)
+    renderer.queue_input(std.i64.MIN, false)
+    assert renderer.position_us(false, unexpected_position_read) == std.i64.MAX
+    renderer.reset_position(std.i64.MIN, ignore_sink_action)
+    renderer.queue_input(std.i64.MAX, false)
+    assert renderer.position_us(false, unexpected_position_read) == std.i64.MIN
+    renderer.reset_position(std.i64.MIN, ignore_sink_action)
+    renderer.queue_input(0, false)
+    assert renderer.position_us(false, unexpected_position_read) == std.i64.MIN
+    renderer.reset_position(std.i64.MAX, ignore_sink_action)
+    renderer.queue_input(std.i64.MIN + 500000, false)
+    assert renderer.position_us(false, unexpected_position_read) == std.i64.MIN + 500000
+}
+
+test "renderer sink discontinuity survives missing observations and is consumed by a real one" {
+    let renderer = RendererPosition.new()
+    renderer.reset_position(200, ignore_sink_action)
+    renderer.start(ignore_sink_action)
+    assert renderer.position_us(false, { _ => std.i64.MIN }) == 200
+    assert renderer.position_us(false, { _ => 100 }) == 100
+    assert renderer.position_us(false, { _ => 50 }) == 100
+    assert renderer.position_us(false, { _ => 300 }) == 300
+
+    renderer.sink_discontinuity()
+    assert renderer.position_us(false, { _ => std.i64.MIN }) == 300
+    assert renderer.position_us(false, { _ => -200 }) == -200
+    assert renderer.position_us(false, { _ => -300 }) == -200
+
+    renderer.sink_discontinuity()
+    assert renderer.position_us(false, { _ => -200 }) == -200
+    assert renderer.position_us(false, { _ => -300 }) == -200
+}
+
+test "renderer final observation runs before pause and stopped reads use the cached position" {
+    let renderer = RendererPosition.new()
+    let calls = 0u8
+    renderer.reset_position(100, { => calls = 1 })
+    assert renderer.position_us(false, unexpected_position_read) == 100
+    assert calls == 1
+    renderer.start({ => calls = 2 })
+    assert calls == 2
+    assert renderer.position_us(false, { ended =>
+        assert !ended
+        90
+    }) == 90
+    renderer.stop(true, mut calls, { trace, ended =>
+        assert ended
+        assert trace == 2
+        trace = 3
+        130
+    }, { trace =>
+        assert trace == 3
+        trace = 4
+    })
+    assert calls == 4
+    assert renderer.position_us(true, unexpected_position_read) == 130
+    renderer.start(ignore_sink_action)
+    assert renderer.position_us(false, { _ => 20 }) == 130
+    renderer.reset_position(50, ignore_sink_action)
+    assert renderer.position_us(false, { _ => 40 }) == 40
+    renderer.sink_discontinuity()
+    renderer.stop(false, mut calls, { _, _ => std.i64.MIN }, { _ => () })
+    assert renderer.position_us(false, unexpected_position_read) == 40
+    renderer.start(ignore_sink_action)
+    assert renderer.position_us(false, { _ => 10 }) == 10
+}

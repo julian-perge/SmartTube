@@ -389,6 +389,12 @@ Pass an outer `.None` for a missing timestamp observation and `.Some(.None)` whe
 
 The player still handles head wrap, stalls, draining, written-frame limits and the final media clock. Removing the selector and its tests leaves the original player unchanged.
 
+## Audio renderer position
+
+After a reset, only the first input that can play can move the clock to its timestamp. The difference must exceed 500 ms. A missing sink reading leaves the last position intact. The next valid reading after a reset or sink discontinuity can move backwards. Stopping takes one last reading before pausing the sink.
+
+The Blood tests supply the sink readings. Java still manages stream changes and runs the codec and sink.
+
 ## Audio timestamp polling
 
 Create one [TimestampPoller](../exoplayer-amzn-2.10.6/blood/timestamp_poll.blood) for each API 28 audio track. Call `poll_due` with monotonic microseconds and the Dolby passthrough flag before a hardware read. When due, pass the same time and flag to `poll` with the raw 32-bit frame position and timestamp in nanoseconds. Supply `.None` for an unsuccessful read. A reset during polling needs a fresh clock reading.
