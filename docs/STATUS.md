@@ -71,6 +71,7 @@ The first delivery target is the AFTKA Fire TV Stick on build PS7713.5443N, API 
 | [Decoded audio frames](plan.md#decoded-audio-frames) | The [offline helper](plan.md#decoded-audio-frames) selected 3,360,000 contiguous frames after a 30-second seek in silent AAC. The device decoder and audio clock still need separate checks. |
 | [DASH window timing](plan.md#dash-window-timing) | Blood computes the window offset, duration and raw default from supplied period bounds and a clock reading. Android still obtains and refreshes those inputs. |
 | [DASH default position](plan.md#dash-default-position) | Blood projects a supplied default and snaps to a video segment across periods. It distinguishes a projection past the end from unsupported input. |
+| [Video output decisions](plan.md#video-output-decisions) | The offline renderer selects skip, wait, drop, keyframe recovery or render. Device timing and codec operations remain open. |
 | [Frame release times](plan.md#computing-release-times) | The offline clock computes a release time with or without a supplied refresh sample. The player still uses the original helper. Missing and late pictures remain open. |
 | TV search | On API 34 the original provider started without the launcher. Two DEX-free controls failed. One lacked the declared class and the stock suggestions provider lacked its required configuration. |
 

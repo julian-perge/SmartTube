@@ -445,6 +445,14 @@ Pass `.None` when the display period or sample is unavailable, including the ori
 
 This calculation does not read a display clock, submit a buffer or measure when a picture appeared. Removing the clock and its tests leaves the decoder queue and player unchanged.
 
+## Video output decisions
+
+For API 28, call [RenderDecision.decide](../exoplayer-amzn-2.10.6/blood/render_decision.blood) for each output attempt, including retries. Pass the raw buffer timestamp and the stream offset separately. The offset changes the timestamp sent to metadata listeners. The raw timestamp drives scheduling. Supply the current playback position, loop start, elapsed clock, last render time and display sample for that attempt.
+
+The first eligible picture can render while paused. Timed attempts update the release clock even when the renderer waits. A keyframe request needs a result from the caller. Pass that result and the request's presentation timestamp to `finish_keyframe_drop`. A successful jump waits for new output. A failed jump drops the current picture. Reset the initial position on a seek and reset the clock when the original release helper restarts.
+
+The caller still owns the codec, surface, callbacks, frame counters and playback state. Arithmetic outside the supported range fails without changing the decision state. Removing these two Blood files leaves the player unchanged.
+
 ## Comparisons
 
 Record the base revision, APK digest, device API and ABI, inputs, expected count, observed count and command results. Compare the same scenario on both builds. A missing observation cannot pass. Plant one wrong result per check and require it to name the failure. Track [differences](differences.tsv) and fail on new discrepancies or stale exceptions. Never weaken a check.

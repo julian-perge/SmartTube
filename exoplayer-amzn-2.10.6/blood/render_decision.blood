@@ -1,0 +1,103 @@
+namespace sidx
+
+pub struct OutputTiming {
+    pub position_us: i64
+    pub buffer_pts_us: i64
+    pub stream_offset_us: i64
+    pub loop_start_us: i64
+    pub elapsed_now_ms: i64
+    pub system_time_ns: i64
+    pub last_render_us: i64
+    pub started: bool
+    pub rendered_first: bool
+    pub dummy_surface: bool
+    pub decode_only: bool
+    pub last_buffer: bool
+    pub vsync: Option<VsyncGrid>
+}
+
+@derive(Copy, Eq)
+pub enum OutputCommand {
+    Wait,
+    Skip { presentation_us: i64 },
+    Drop { presentation_us: i64 },
+    TryKeyframe { position_us: i64, presentation_us: i64 },
+    Render { presentation_us: i64, release_ns: i64 },
+}
+
+pub fn finish_keyframe_drop(presentation_us: i64, succeeded: bool) -> OutputCommand {
+    if succeeded { .Wait } else { .Drop { presentation_us } }
+}
+
+priv const TIME_UNSET: i64 = -9223372036854775807
+
+@derive(Copy)
+pub struct RenderDecision {
+    priv initial_position_us: i64
+    priv clock: FrameClock
+}
+
+pub fn RenderDecision.new() -> RenderDecision {
+    RenderDecision { initial_position_us: TIME_UNSET, clock: FrameClock.new() }
+}
+
+pub fn RenderDecision.reset_position(mut state: RenderDecision) {
+    state.initial_position_us = TIME_UNSET
+}
+
+pub fn RenderDecision.reset_clock(mut state: RenderDecision) {
+    state.clock.reset()
+}
+
+pub fn RenderDecision.decide(mut state: RenderDecision, input: OutputTiming) -> OutputCommand
+    fails { std.Overflow, InvalidVsyncPeriod } {
+    let initial_position_us = if state.initial_position_us == TIME_UNSET {
+        input.position_us
+    } else {
+        state.initial_position_us
+    }
+    let command = decide_buffer(mut state, input, initial_position_us)?
+    state.initial_position_us = initial_position_us
+    command
+}
+
+priv fn decide_buffer(mut state: RenderDecision, input: OutputTiming, initial_position_us: i64) -> OutputCommand
+    fails { std.Overflow, InvalidVsyncPeriod } {
+    let presentation_us = input.buffer_pts_us.checked_sub(input.stream_offset_us)?
+    if input.decode_only && !input.last_buffer { return .Skip { presentation_us } }
+
+    let early_us = input.buffer_pts_us.checked_sub(input.position_us)?
+    let late = early_us < -30000
+    if input.dummy_surface {
+        return if late { .Skip { presentation_us } } else { .Wait }
+    }
+
+    let now_us = input.elapsed_now_ms.checked_mul(1000)?
+    let force = if input.rendered_first && input.started {
+        let since_render_us = now_us.checked_sub(input.last_render_us)?
+        late && since_render_us > 100000
+    } else { false }
+    if !input.rendered_first || force {
+        return .Render { presentation_us, release_ns: input.system_time_ns }
+    }
+    if !input.started || input.position_us == initial_position_us { return .Wait }
+
+    let elapsed_us = now_us.checked_sub(input.loop_start_us)?
+    let remaining_us = early_us.checked_sub(elapsed_us)?
+    let release_ns = input.system_time_ns.checked_add(remaining_us.checked_mul(1000)?)?
+    let next = state.clock
+    let adjusted_ns = next.adjust(input.buffer_pts_us, release_ns, input.vsync)?
+    let adjusted_early_us = adjusted_ns.checked_sub(input.system_time_ns)? / 1000
+    state.clock = next
+
+    if !input.last_buffer {
+        if adjusted_early_us < -500000 {
+            return .TryKeyframe { position_us: input.position_us, presentation_us }
+        }
+        if adjusted_early_us < -30000 { return .Drop { presentation_us } }
+    }
+    if adjusted_early_us < 50000 {
+        return .Render { presentation_us, release_ns: adjusted_ns }
+    }
+    .Wait
+}
