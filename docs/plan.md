@@ -78,6 +78,14 @@ Use the existing number-key seek case first. With number-key seeking enabled on 
 3. Build the [standalone ARM64 player](../tools/player/) and compare the installed players on the same silent H.264 clip. Keep an instrumented original separate from the unmodified package. Capture the measured duration, key consumption, requested seek, playback position and subsequent frames. Removing the diagnostic and its CI step leaves SmartTube's links and player untouched.
 4. Run `blood test` in [common/blood](../common/blood/) to check the first playback decision. The package has no production callers. Removing it and its workflow step leaves the original handler intact.
 
+## Fire TV focus replay
+
+Start on the first card of the first row in the original F-Droid debug app on AFTKA, API 28, at 1920 by 1080 and 320 dpi. Save the initial UI hierarchy and one after each of Right, Left, Down and Up. Keep the captures private.
+
+Name them `ref-before.xml`, `ref-after.xml`, `ref-left.xml`, `ref-down.xml` and `ref-up.xml`. Run `tv replay-fire-focus DIR` on their directory. Expect `(0,0) (0,1) (0,0) (1,0) (0,0)`. Check the row under the outer list because two rows can put their first card at the same bounds.
+
+Verify device identity, installed bytes, foreground and input separately. The offline command checks the saved focus path only. Revert the driver and tests together to remove it.
+
 ## Player records
 
 Pass the selected profile's `video_player_data` to [`read_player_data`](../common/blood/lib.blood). A missing record returns `None`. For a present record, keep the input alive while using the view. Its `raw` member retains the entire string, including terminal separators and unknown fields.

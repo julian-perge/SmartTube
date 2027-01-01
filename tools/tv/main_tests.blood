@@ -18,6 +18,68 @@ test "Right requires the second focused card and a complete tree" {
 }
 
 priv const SHA: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+priv const FIRE_FILES: Vec<str> = ["ref-before.xml", "ref-after.xml", "ref-left.xml", "ref-down.xml", "ref-up.xml"]
+
+priv fn fire_dump(row: str, column: str, bounds: str) -> str {
+    let card = dump(column, bounds).replace("<hierarchy>", "").replace("</hierarchy>", "")
+    let recycler = "androidx.recyclerview.widget.RecyclerView"
+    let linear = "android.widget.LinearLayout"
+    let container = "<node class='$recycler' package='$APP' resource-id='$APP:id/container_list' focused='false'>"
+    let shelf = "<node class='$linear' package='$APP' index='$row' focused='false'>"
+    let body = "<node class='$linear' package='$APP' index='1' focused='false'>"
+    let content = "<node class='$recycler' package='$APP' index='0' resource-id='$APP:id/row_content' focused='false'>"
+    "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation='0'><node focused='false' text='Sample &amp; title'>$container$shelf$body$content$card</node></node></node></node></node></hierarchy>\n"
+}
+
+test "Fire TV replay requires all five dumps and reports only coordinates" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        for arg in ["replay-fire-focus", "trial"] { std.sys.Env.Test.push_arg(arg) }
+        std.sys.Fs.create_dir("trial")?
+        let first = fire_dump("0", "0", FIRST)
+        let dumps = [first.clone(), fire_dump("0", "1", SECOND), first.clone(), fire_dump("1", "0", FIRST), first.clone()]
+        for i in 0..FIRE_FILES.len() {
+            assert main() == 1
+            let xml = std.text.strip_suffix(dumps[i], "\n")?
+            let newline = if i == 1 { "\r\n" } else { "\n" }
+            std.sys.write_text("trial/${FIRE_FILES[i]}", "${xml}UI hierchary dumped to: /dev/tty$newline")?
+        }
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert main() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "(0,0) (0,1) (0,0) (1,0) (0,0)\n"
+    }
+}
+
+test "Fire TV replay rejects stale focus and malformed or foreign ancestry" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("trial")?
+        let first = fire_dump("0", "0", FIRST)
+        let down = fire_dump("1", "0", FIRST)
+        let dumps = [first.clone(), fire_dump("0", "1", SECOND), first.clone(), down.clone(), first.clone()]
+        for i in 0..FIRE_FILES.len() { std.sys.write_text("trial/${FIRE_FILES[i]}", dumps[i])? }
+        assert replay_fire_focus("trial")? == "(0,0) (0,1) (0,0) (1,0) (0,0)"
+        let xml = std.text.strip_suffix(down, "\n")?
+        let suffix = "UI hierchary dumped to: /dev/tty"
+        for bad in [
+            "${xml}arbitrary trailer\n", "$xml$suffix$suffix\n", "$xml$suffix\narbitrary trailer\n",
+            first.clone(), first.replace("rotation='0'", "rotation='1'"),
+            fire_dump("1", "0", SECOND), fire_dump("1", "1", FIRST),
+            down.replace("index='1'", "index='01'"), down.replace("index='0'", "index='1'"),
+            down.replace("row_content", "other"), down.replace("container_list", "other"),
+            down.replace("android.widget.LinearLayout", "android.widget.FrameLayout"),
+            down.replace("package='$APP'", "package='launcher'"), down.replace("package=\"$APP\"", "package=\"launcher\""),
+            down.replace("focused='false'><node class=\"android.widget.FrameLayout\"", "focused='false'/><node focused='false'><node class=\"android.widget.FrameLayout\""),
+            down.replace("focused=\"true\"", "focused=\"false\""),
+            down.replace("focused='false'", "focused='true'"),
+            down.replace("bounds=", "focused=\"true\" bounds="),
+            down.replace("rotation='0'", "rotation='&unknown;'"),
+            down.replace("</hierarchy>", "</node>"), "$down$down",
+        ] {
+            std.sys.write_text("trial/ref-down.xml", bad)?
+            assert (try replay_fire_focus("trial")).is_err()
+        }
+    }
+}
+
 priv const PROFILE: str = "Example\n34\narm64-v8a\nfeature:android.software.leanback_only\n1\nPhysical size: 1920x1080\nPhysical density: 320"
 priv const MEMORY: str = "** MEMINFO in pid 10 [$APP] **\nTOTAL PSS: 123  TOTAL RSS: 234"
 priv const FRAMES: str = "** Graphics info for pid 10 [$APP] **\nTotal frames rendered: 10\nJanky frames: 0 (0%)\n50th percentile: 5ms\n95th percentile: 15ms"
