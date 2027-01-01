@@ -12,6 +12,10 @@ Keep the original player and all reference builds and checks. Other devices, API
 
 Use Blood 0.0.28 for the app, tools and checks. Look up each capability in the installed standard library, packages and available Blood projects. Try it on the real input. Record the result and any gap before writing a replacement or adding a native dependency.
 
+## After the Fire TV milestone
+
+For each additional target, preserve each flavor's package ID, API range and ABI outputs. Inspect every split and universal APK for the expected native libraries and the absence of Java and Kotlin bytecode, including dependencies. Verify installation, upgrades with saved settings, remote navigation and playback on each target. Keep each untested combination open until it passes independently.
+
 ## What the original packages
 
 The [app build](../smarttubetv/build.gradle) defines three flavors. Each has a debug and a release build. Each build produces APKs for ARMv7, ARM64, x86 and universal. All 24 original packages target API 34. Keep the separate x86 APK for each build. Only the F-Droid universal includes x86.
