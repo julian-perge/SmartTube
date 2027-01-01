@@ -228,6 +228,12 @@ At each query, `cues_at` returns positioned cues in input order, then joins the 
 
 Duration subtraction must fit a signed 64-bit integer. The original calculation can wrap on extreme timestamps. Blood reports overflow for those inputs.
 
+## Audio delay clock
+
+[Select the renderer](../common/blood/audio_delay.blood) from the saved delay in milliseconds, its enable flag and the audio sync fix request. The original factory chooses the custom renderer for an enabled nonzero delay or a requested sync fix. A disabled delay contributes zero even when the fix selects that renderer.
+
+The renderer converts milliseconds to microseconds with signed 32-bit wraparound. It adds that offset to the base position with signed 64-bit wraparound. Its delay getter divides the stored microseconds by 1,000 toward zero. Keep the sync fix request separate until the device confirms which clock the audio sink uses.
+
 ## Audio language filtering
 
 Call [filter_audio_language](../common/blood/audio_language.blood) before selecting from ordered audio groups. Pass the default locale's lowercase language code separately from the saved audio preference. The original skips filtering for other renderers and for two or fewer groups. Null groups count toward that limit.

@@ -1,0 +1,39 @@
+namespace number_seek
+
+@derive(Copy)
+pub struct AudioDelaySettings {
+    pub delay_ms: i32
+    pub delay_enabled: bool
+    pub sync_fix_requested: bool
+}
+
+@derive(Copy)
+pub struct AudioDelayClock {
+    priv delay_us: i32
+    pub sync_fix_requested: bool
+}
+
+@derive(Copy)
+pub enum AudioDelayRenderer { Stock, Custom(AudioDelayClock) }
+
+pub fn select_audio_delay_renderer(settings: AudioDelaySettings) -> AudioDelayRenderer {
+    if (settings.delay_ms == 0 || !settings.delay_enabled) && !settings.sync_fix_requested {
+        return .Stock
+    }
+    let applied_ms = if settings.delay_enabled { settings.delay_ms } else { 0 }
+    .Custom(AudioDelayClock {
+        delay_us: std.i32.wrapping_mul(applied_ms, 1000),
+        sync_fix_requested: settings.sync_fix_requested
+    })
+}
+
+pub fn AudioDelayClock.delay_ms(clock: AudioDelayClock) -> i32 {
+    clock.delay_us / 1000
+}
+
+pub fn AudioDelayRenderer.position_us(renderer: AudioDelayRenderer, base_position_us: i64) -> i64 {
+    match renderer {
+        .Stock => base_position_us,
+        .Custom(clock) => std.i64.wrapping_add(base_position_us, clock.delay_us.to_i64())
+    }
+}

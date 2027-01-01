@@ -1,0 +1,45 @@
+namespace number_seek
+
+priv fn delay_renderer(delay_ms: i32, delay_enabled: bool, sync_fix_requested: bool) -> AudioDelayRenderer {
+    select_audio_delay_renderer(AudioDelaySettings { delay_ms, delay_enabled, sync_fix_requested })
+}
+
+test "audio delay keeps stock for zero or disabled delay without a fix" {
+    let cases: Vec<(i32, bool)> = [(0, false), (0, true), (7, false), (-7, false)]
+    for (delay_ms, enabled) in cases {
+        let renderer = delay_renderer(delay_ms, enabled, false)
+        assert renderer is .Stock
+        assert renderer.position_us(std.i64.MIN) == std.i64.MIN
+    }
+}
+
+test "audio delay carries the sync fix request independently of the offset" {
+    let cases: Vec<(i32, bool, i32, i64)> = [(0, false, 0, 5000), (0, true, 0, 5000),
+        (7, false, 0, 5000), (-7, false, 0, 5000), (7, true, 7, 12000), (-7, true, -7, -2000)]
+    for (delay_ms, enabled, reported_ms, position_us) in cases {
+        let renderer = delay_renderer(delay_ms, enabled, true)
+        assert renderer is .Custom(clock) && clock.sync_fix_requested && clock.delay_ms() == reported_ms
+        assert renderer.position_us(5000) == position_us
+    }
+}
+
+test "audio delay wraps before sign extension and truncates the getter toward zero" {
+    let cases: Vec<(i32, i32, i64)> = [(7, 7, 7000), (-7, -7, -7000),
+        (2147483, 2147483, 2147483000), (-2147483, -2147483, -2147483000),
+        (2147484, -2147483, -2147483296), (-2147484, 2147483, 2147483296),
+        (std.i32.MAX, -1, -1000), (std.i32.MIN, 0, 0), (536870912, 0, 0)]
+    for (delay_ms, reported_ms, offset_us) in cases {
+        let renderer = delay_renderer(delay_ms, true, false)
+        assert renderer is .Custom(clock) && !clock.sync_fix_requested && clock.delay_ms() == reported_ms
+        assert renderer.position_us(0) == offset_us
+    }
+}
+
+test "audio delay wraps the position across both signed 64-bit limits" {
+    let positive = delay_renderer(1, true, false)
+    let negative = delay_renderer(-1, true, false)
+    assert positive.position_us(std.i64.MAX - 1000) == std.i64.MAX
+    assert positive.position_us(std.i64.MAX) == std.i64.MIN + 999
+    assert negative.position_us(std.i64.MIN + 1000) == std.i64.MIN
+    assert negative.position_us(std.i64.MIN) == std.i64.MAX - 999
+}
