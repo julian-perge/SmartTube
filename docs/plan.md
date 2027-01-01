@@ -198,6 +198,14 @@ Pass the Java default locale to the codec comparison. For ASCII names, Turkish a
 
 The offline comparison covers ASCII IDs and codecs, ordinary video dimensions or -1 for unknown, and finite frame rates. Keep the original player for device filtering, group traversal, overrides and playback. Remove the two video_track Blood files together to undo the comparison.
 
+## Ordered video groups
+
+Pass the original eligible groups to [find_video_match](../common/blood/video_match.blood) in renderer order. Keep null groups and holes in place. A track with no format can be a fallback. A hole cannot. The result names the original group and track, both starting at zero.
+
+The manager can restore the previous winner at a group boundary. Flattening groups can therefore change the selected codec. Supply the device exclusion explicitly. When enabled, it skips narrow and square AV1 tracks before considering a fallback or an exact match.
+
+Keep a missing left codec error separate from an empty selection. Android still builds the groups, checks the device, applies overrides and starts playback. Removing both video_match files leaves the pair comparisons available.
+
 ## DASH format selection
 
 For an ordinary on-demand stream, [select_dash_formats](../exoplayer-amzn-2.10.6/blood/formats.blood) returns the original input indices for one MP4 or WebM video or audio set. Pass the extracted codec string, numeric tag and nonnegative height and bitrate. Set `has_url` for any non-null URL, including an empty string. Formats without a URL or a tag above 50 are skipped.

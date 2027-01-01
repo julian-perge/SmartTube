@@ -1,0 +1,73 @@
+namespace number_seek
+
+pub enum VideoSlot { Hole, Track(Option<VideoFormat>) }
+
+@derive(Copy, Eq)
+pub struct VideoMatch {
+    pub group_index: u64
+    pub track_index: u64
+}
+
+priv fn matches_video_codec(target: VideoFormat, candidate: Option<VideoFormat>, locale: VideoCodecLocale) -> bool {
+    let .Some(format) = candidate else { return false }
+    video_codec_equals(format, target, locale)
+}
+
+priv fn non_wide_av1(candidate: Option<VideoFormat>) -> bool {
+    let .Some(format) = candidate else { return false }
+    let .Some(codec) = format.codec else { return false }
+    if !std.text.ascii_lower_str(codec).contains("av01") { return false }
+    if format.height == 0 { return format.width <= 0 }
+    format.width.to_f32() / format.height.to_f32() <= 1.0
+}
+
+pub fn find_video_match(target: Option<VideoFormat>, groups: [Option<Vec<VideoSlot>>],
+    preferences: VideoPreferences, locale: VideoCodecLocale, exclude_non_wide_av1: bool)
+    -> Option<VideoMatch> fails { MissingLeftVideoCodec } {
+    let .Some(wanted) = target else { return .None }
+    let best: Option<VideoMatch> = .None
+    let best_format: Option<VideoFormat> = .None
+    let fallback: Option<VideoMatch> = .None
+
+    for group_index in 0..groups.len() {
+        let .Some(group) = groups[group_index] else { continue }
+        let previous = best
+        let previous_format = best_format.clone()
+        for track_index in 0..group.len() {
+            let .Track(candidate) = group[track_index] else { continue }
+            if exclude_non_wide_av1 && non_wide_av1(candidate) { continue }
+            let position = VideoMatch { group_index, track_index }
+            if fallback.is_none() { fallback = .Some(position) }
+
+            let .Some(format) = candidate else { continue }
+            let bounds = video_bounds(target, candidate, preferences)
+            if bounds is .Exact && wanted.bitrate == format.bitrate { return .Some(position) }
+            if bounds is .Outside { continue }
+
+            let score = compare_video(candidate, best_format, locale)?
+            let codec_preferred = video_codec_weight(best_format, preferences) > video_codec_weight(candidate, preferences)
+            let replace_best = if score == 0 {
+                video_codec_equals(format, wanted, locale) ||
+                    (!matches_video_codec(wanted, best_format, locale) && !codec_preferred)
+            } else { score > 0 && !codec_preferred }
+            if replace_best {
+                best = .Some(position)
+                best_format = candidate.clone()
+            }
+        }
+
+        let previous_matches = matches_video_codec(wanted, previous_format, locale)
+        let restore_previous = if matches_video_codec(wanted, best_format, locale) {
+            previous_matches && compare_video(previous_format, best_format, locale)? > 0
+        } else {
+            previous_matches || (compare_video(previous_format, best_format, locale)? == 0 &&
+                video_codec_weight(previous_format, preferences) > video_codec_weight(best_format, preferences))
+        }
+        if restore_previous {
+            best = previous
+            best_format = previous_format
+        }
+    }
+
+    if best.is_some() { best } else { fallback }
+}
