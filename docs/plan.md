@@ -10,7 +10,7 @@ The Fire TV APK must contain no Java or Kotlin bytecode, including third-party c
 
 Keep the original player and all reference builds and checks. Other devices, API levels, ABI splits, universal packages and additional flavors follow the Fire TV milestone. Their open findings remain recorded. A pass on one device covers only that configuration.
 
-Use Blood 0.0.28 for the app, tools and checks. Look up each capability in the installed standard library, packages and available Blood projects. Try it on the real input. Record the result and any gap before writing a replacement or adding a native dependency.
+Use Blood 0.0.29 for the app, tools and checks. Look up each capability in the installed standard library, packages and available Blood projects. Try it on the real input. Record the result and any gap before writing a replacement or adding a native dependency.
 
 ## After the Fire TV milestone
 
@@ -99,6 +99,12 @@ New content takes precedence over live and Shorts labels. Upcoming videos also u
 Compare the first two fully visible cards in the settled left-to-right Browse row on AFTSSS. The reference screen is 1920 by 1080 at 320 dpi. Measure the title, content and clip heights before zoom. The model uses fixed heights of 92, 72 and 41 pixels from the earlier AFTKA measurements. On AFTSSS, compare the resulting rectangles with the hierarchy for each focus state. The model rejects other measurements and columns.
 
 `GridFragmentHelper` distributes the spare row width across the cards. `BaseCardView` pivots the focus zoom about the main image. Use the compiled Leanback small zoom fraction when rounding each edge. Substituting a literal 1.10 moves the title top by one pixel. Check the image, clip strip, information field and both text rectangles in the focused and unfocused states. Leave text measurement, artwork, transitions and other layouts with the original renderer.
+
+## Fire TV Browse probe
+
+Build the [standalone probe](../tools/browse/README.md) on a clean stage. The Blood controller binds two synthetic cards at a time. A NativeActivity uses Android views on the main thread to measure and display them. It forwards D-pad events to Blood and saves the selected row and card together.
+
+Compare the two columns by horizontal position. Zoom can reverse their order in the hierarchy. Check the card and its five named regions against the focused row in each original capture. A matching rectangle alone cannot distinguish the two rows. Check the token, visible labels and progress after Down and again after Home. The original app still supplies artwork, scrolling and service data. Removing tools/browse leaves the app unchanged.
 
 ## Settled Browse pairs
 
