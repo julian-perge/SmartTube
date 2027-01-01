@@ -238,6 +238,16 @@ An empty timeline or a zero-length fixed period without a last number has no seg
 
 Keep the original code for XML, live updates, unbounded indexes and unsupported arithmetic. The fixed constructor rejects a last start beyond the period. The timeline uses the offset supplied for the current snapshot. It does not track a separate representation offset across updates. Removing the DASH index leaves the MP4 reader available.
 
+## DASH window timing
+
+Supply [dash_raw_window](../exoplayer-amzn-2.10.6/blood/dash_timing.blood) with the first available start, the last available end, the last index flag and a clock reading. Include the durations of all periods before the last in playback order. Use None for absent optional manifest fields.
+
+For a dynamic manifest with an implicit final index, the clock caps the available end. A time shift buffer can move the start across period boundaries. The manifest's suggested delay replaces the configured delay unless the caller overrides it.
+
+Use the manifest's dynamic flag for projection. The window can report a different flag when the manifest has a duration or lacks an update interval. Keep the raw default separate from the snapped position. Arithmetic overflow requires the original path.
+
+The original player still supplies the clock and refreshes the manifest. Remove both dash_timing files to undo the offline calculation.
+
 ## DASH default position
 
 Pass the manifest's dynamic flag, window duration, raw default, first period offset and projection to [adjusted_window_default_start](../exoplayer-amzn-2.10.6/blood/dash_window.blood). All times are signed microseconds. Supply periods in order with the first video index for each period when available.

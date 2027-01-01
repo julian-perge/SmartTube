@@ -1,0 +1,141 @@
+namespace sidx
+
+priv fn timing_fixture(start_us: i64, end_us: i64) -> DashTimingInput {
+    DashTimingInput {
+        manifest_dynamic: true,
+        manifest_duration_ms: .None,
+        min_update_period_ms: .Some(5000),
+        availability_start_ms: 100000,
+        first_period_start_ms: 1000,
+        last_period_start_ms: 1000,
+        first_available_start_us: start_us,
+        last_available_end_us: end_us,
+        last_index_explicit: true,
+        now_unix_us: 140000000,
+        time_shift_buffer_depth_ms: .Some(2000),
+        suggested_delay_ms: .None,
+        live_delay_ms: 30000,
+        override_suggested_delay: false,
+    }
+}
+
+priv fn assert_timing(
+    input: DashTimingInput, prior_us: [i64], expected: (i64, i64, i64, i64, bool),
+) fails { DashTimingError } {
+    let window = dash_raw_window(input, prior_us)?
+    let (offset_us, duration_us, raw_us, start_ms, dynamic) = expected
+    assert window.offset_in_first_period_us == offset_us
+    assert window.duration_us == duration_us
+    assert window.raw_default_us == raw_us
+    assert window.window_start_ms == start_ms
+    assert window.reported_dynamic == dynamic
+    assert window.presentation_start_ms == input.availability_start_ms
+    assert window.manifest_dynamic == input.manifest_dynamic
+}
+
+test "DASH raw timing for static and finite live manifests" {
+    let input = timing_fixture(0, 13500000)
+    input.manifest_dynamic = false
+    input.manifest_duration_ms = .Some(14500)
+    input.min_update_period_ms = .None
+    assert_timing(input, [], (0, 13500000, 0, 101000, false))?
+
+    input.manifest_dynamic = true
+    input.min_update_period_ms = .Some(5000)
+    assert_timing(input, [], (0, 13500000, 5000000, 101000, false))?
+}
+
+test "DASH raw timing for AV and manifest delay choices" {
+    let input = timing_fixture(5000000, 47000000)
+    assert_timing(input, [], (5000000, 42000000, 12000000, 106000, true))?
+
+    input.suggested_delay_ms = .Some(7000)
+    assert_timing(input, [], (5000000, 42000000, 35000000, 106000, true))?
+
+    input.override_suggested_delay = true
+    assert_timing(input, [], (5000000, 42000000, 12000000, 106000, true))?
+
+    input.override_suggested_delay = false
+    input.min_update_period_ms = .None
+    assert_timing(input, [], (5000000, 42000000, 35000000, 106000, false))?
+}
+
+test "DASH raw timing for audio, short, and empty windows" {
+    assert_timing(timing_fixture(0, 8000000), [], (0, 8000000, 4000000, 101000, true))?
+    assert_timing(timing_fixture(5000000, 9000000), [], (5000000, 4000000, 2000000, 106000, true))?
+    assert_timing(timing_fixture(0, 0), [], (0, 0, 0, 101000, true))?
+}
+
+test "DASH raw timing uses the explicitness of the last index" {
+    let input = timing_fixture(0, 13500000)
+    input.manifest_duration_ms = .Some(14500)
+    input.last_index_explicit = false
+    assert_timing(input, [], (11500000, 2000000, 1000000, 112500, false))?
+
+    input.first_available_start_us = 2000000
+    input.last_available_end_us = 13000000
+    input.last_index_explicit = true
+    assert_timing(input, [], (2000000, 11000000, 5000000, 103000, false))?
+}
+
+test "DASH raw timing for two periods with late depth or explicit indexes" {
+    let input = timing_fixture(2000000, 13500000)
+    input.last_period_start_ms = 21000
+    input.manifest_duration_ms = .Some(34500)
+    input.last_index_explicit = false
+    assert_timing(input, [20000000], (20000000, 13500000, 5000000, 121000, false))?
+
+    input.last_available_end_us = 21000000
+    input.manifest_duration_ms = .None
+    input.last_index_explicit = true
+    assert_timing(input, [20000000], (2000000, 39000000, 9000000, 103000, true))?
+}
+
+test "DASH raw timing caps at the clock and walks back across periods" {
+    let input = timing_fixture(2000000, 13500000)
+    input.last_index_explicit = false
+    input.last_period_start_ms = 21000
+    input.now_unix_us = 123000000
+    input.time_shift_buffer_depth_ms = .Some(5000)
+    assert_timing(input, [10000000, 10000000], (10000000, 12000000, 5000000, 111000, true))?
+
+    input.time_shift_buffer_depth_ms = .Some(16000)
+    assert_timing(input, [10000000, 10000000], (6000000, 16000000, 5000000, 107000, true))?
+
+    input.time_shift_buffer_depth_ms = .None
+    assert_timing(input, [10000000, 10000000], (2000000, 20000000, 5000000, 103000, true))?
+}
+
+test "DASH raw timing keeps signed offsets, durations, and defaults" {
+    assert_timing(timing_fixture(5000000, 4999997), [], (5000000, -3, -1, 106000, true))?
+    let input = timing_fixture(-1999, 1000000)
+    input.suggested_delay_ms = .Some(-10000)
+    assert_timing(input, [], (-1999, 1001999, 11001999, 100999, true))?
+}
+
+test "DASH raw timing preserves special timestamps on conversion" {
+    let input = timing_fixture(std.i64.MIN + 1, std.i64.MIN + 1)
+    assert_timing(input, [], (std.i64.MIN + 1, 0, 0, std.i64.MIN + 101001, true))?
+
+    input.first_available_start_us = std.i64.MIN
+    input.last_available_end_us = std.i64.MIN
+    assert_timing(input, [], (std.i64.MIN, 0, 0, std.i64.MIN + 101000, true))?
+}
+
+test "DASH raw timing reports arithmetic overflow" {
+    let input = timing_fixture(-1, std.i64.MAX)
+    assert (try dash_raw_window(input, [])) is .Err(.ArithmeticOverflow)
+    input.first_available_start_us = 0
+    assert (try dash_raw_window(input, [1])) is .Err(.ArithmeticOverflow)
+    input.last_available_end_us = 1
+    input.availability_start_ms = std.i64.MAX
+    assert (try dash_raw_window(input, [])) is .Err(.ArithmeticOverflow)
+    input.last_index_explicit = false
+    assert (try dash_raw_window(input, [])) is .Err(.ArithmeticOverflow)
+    input.availability_start_ms = 0
+    input.time_shift_buffer_depth_ms = .Some(std.i64.MAX)
+    assert (try dash_raw_window(input, [])) is .Err(.ArithmeticOverflow)
+    input.last_index_explicit = true
+    input.live_delay_ms = std.i64.MAX
+    assert (try dash_raw_window(input, [])) is .Err(.ArithmeticOverflow)
+}
