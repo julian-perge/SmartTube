@@ -65,6 +65,43 @@ test "search groups discard exactly full lockups without badge text" {
     assert !groups[0].is_empty()
 }
 
+test "search groups use Gson integer progress on quoted and numeric values" {
+    let cases: Vec<(str, bool)> = [
+        ("100", true), ("100.0", true), ("1e2", true),
+        ("99", false), ("101", false),
+        ("\"100\"", true), ("\"1.01e2F\"", false), ("\"9.9e1d\"", false),
+        ("\".1e+3f\"", true), ("\"100.D\"", true), ("\"1.00e+2\"", true),
+        ("\" 100 \"", true), ("\"\\t+100.0d\\r\\n\"", true),
+        ("\"\\u001f100\\u0000\"", true), ("\"0x1.9p6\"", true),
+        ("\" +0X.64P+8F \"", true), ("\"0x1900p-6d\"", true),
+        ("\"0x1.8cp6\"", false), ("\"0x1.94p6\"", false),
+        ("\"0x1.8ffffffffffffp6\"", false), ("\"0x1.8ffffffffffff8p6\"", true),
+        ("\"0x1.90000000000008p6\"", true), ("\"0x1.90000000000008001p6\"", false),
+        ("\"99.99999999999999\"", false), ("\"100.00000000000001\"", false)
+    ]
+    for (progress, full) in cases {
+        let sections = sections_from("""
+        [{"shelfRenderer":{"content":{"gridRenderer":{"items":[
+          {"lockupViewModel":{"contentImage":{"thumbnailViewModel":{"overlays":[
+            {"thumbnailBottomOverlayViewModel":{"progressBar":{"thumbnailOverlayProgressBarViewModel":{"startPercent":$progress}},
+                "badges":[{"metadataBadgeRenderer":{"text":"Wrong badge"}}]}}
+          ]}}}},
+          {"lockupViewModel":{"contentImage":{"thumbnailViewModel":{"overlays":[
+            {"thumbnailBottomOverlayViewModel":{"progressBar":{"thumbnailOverlayProgressBarViewModel":{"startPercent":$progress}},
+                "badges":[{"thumbnailBadgeViewModel":{"text":""}}]}}
+          ]}}}}
+        ]}}}}]
+        """)?
+        for hide_shorts in [false, true] {
+            for hide_mixes in [false, true] {
+                let options = SearchFilterOptions { hide_shorts: hide_shorts, hide_mixes: hide_mixes }
+                let .Some(groups) = select_search_groups(sections, options) else { assert false; return }
+                assert groups[0].positions == .Some(if full { [1] } else { [0, 1] })
+            }
+        }
+    }
+}
+
 test "search groups apply search shorts and mix options independently" {
     let sections = sections_from("""
     [{"shelfRenderer":{"content":{"horizontalListRenderer":{"items":[
