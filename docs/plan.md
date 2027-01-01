@@ -277,6 +277,14 @@ Call `dispatch` with the current time in milliseconds. A due request captures th
 
 The snapshot owns its key, the loaded record and the current speed settings. Its named entries have no serialization order. Keep the unnamed entry distinct from both an empty name and the literal name `null`. Java still serializes and saves the profile. To roll back the comparison, remove the profile and its tests and restore the previous queue.
 
+## TV intent routing
+
+`common/blood/intent_route.blood` selects an offline result for ordinary search and watch links, shared text and default navigation. Splash uses the data URI before the text extra. Searchable uses a supplied suggestion video ID. A missing selection finishes that entry without navigation. Watch links can carry a time offset and playback flags.
+
+Supply the return-to-launcher preference for TV launches and suggestions. A suggestion needs a path segment before its cached video ID can be used. The router decodes the selected parameter and ignores bad escapes in unrelated tracking values.
+
+The caller still handles channel and playlist links, malformed escapes in the selected query and overflowing playback offsets. A route result does not launch a view. Android must deliver the intent first. Check a new activity, a new activity in a running process and a second launch into an existing activity separately.
+
 ## Search sections
 
 [search_sections](../common/search/sections.blood) reads the supplied TV search response in source order. Missing or null contents yield no list. Empty contents yield an empty list. A missing shelf still occupies its position. The first available horizontal, expanded or grid list wins, even when empty. Only horizontal continuations supply the page marker.
