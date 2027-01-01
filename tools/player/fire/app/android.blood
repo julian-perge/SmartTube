@@ -1,0 +1,392 @@
+namespace pts28
+
+extern service Media {
+    fn report(line: [u8]) = "report"
+    fn player(op: i32, value: i64) -> i64 = "player"
+}
+
+@export("replay")
+pub fn replay() -> i32 needs { Media } {
+    let planted = timely(100000000000, 100016666668)
+    let control: i32 = if planted { 1 } else { 0 }
+    Media.report("planted16666668=$control")
+    if planted { return 0 }
+    run_cases({ line => Media.report(line) })
+}
+
+priv fn action(value: i32) -> number_seek.KeyAction {
+    match value {
+        0 => .Down,
+        1 => .Up,
+        _ => .Other,
+    }
+}
+
+@derive(Copy)
+priv struct Adapter {
+    request: Option<i64>
+    restore_live_edge: bool
+    applied: bool = false
+}
+
+priv fn seek(ms: i64, player: (i32, i64) -> i64) -> bool {
+    let submitted = player(11, 0) == 1
+    let resume = submitted && player(5, 0) == 1
+    if submitted && (player(8, 0) != 1 || player(0, 0) != 1) { return false }
+    if player(3, ms) != 1 { return false }
+    !resume || player(6, 0) == 1
+}
+
+test "seek recreates a fed decoder and resumes only after success" {
+    let calls: Vec<i32> = []
+    let ok = seek(30000, { op, value =>
+        calls.push(op)
+        if op == 3 { assert value == 30000 }
+        1
+    })
+    assert ok && calls == [11, 5, 8, 0, 3, 6]
+    calls.clear()
+    assert !seek(30000, { op, _ =>
+        calls.push(op)
+        if op == 0 { 0 } else { 1 }
+    })
+    assert calls == [11, 5, 8, 0]
+}
+
+test "paused seek replaces the decoder and a fresh decoder seeks directly" {
+    let calls: Vec<i32> = []
+    assert seek(30000, { op, _ =>
+        calls.push(op)
+        if op == 5 { 0 } else { 1 }
+    })
+    assert calls == [11, 5, 8, 0, 3]
+    calls.clear()
+    assert seek(30000, { op, _ =>
+        calls.push(op)
+        if op == 11 { 0 } else { 1 }
+    })
+    assert calls == [11, 3]
+}
+
+priv fn toggle(player: (i32, i64) -> i64, report: str -> ()) -> bool {
+    if player(1, 0) != 1 {
+        report("toggle unavailable ok=0")
+        return false
+    }
+    let playing = player(5, 0)
+    if playing < 0 {
+        report("toggle eos ok=0")
+        return false
+    }
+    let op: i32 = if playing == 1 { 7 } else { 6 }
+    let ok = player(op, 0)
+    report("toggle was_playing=$playing ok=$ok")
+    ok == 1
+}
+
+test "Center never starts after EOS or without a window" {
+    let calls: Vec<i32> = []
+    assert !toggle({ op, _ =>
+        calls.push(op)
+        if op == 5 { -1 } else { 1 }
+    }, { line => assert line == "toggle eos ok=0" })
+    assert calls == [1, 5]
+    calls.clear()
+    assert !toggle({ op, _ =>
+        calls.push(op)
+        0
+    }, { line => assert line == "toggle unavailable ok=0" })
+    assert calls == [1]
+}
+
+@export("key")
+pub fn key(previous: i32, current: i32, code: i32, state: i32) -> i32 needs { Media } {
+    let forward = number_seek.single_down(action(previous), action(current))
+    let enabled = state % 2 == 0
+    Media.report("key=$code action=$current previous=$previous enabled=$enabled forward=$forward")
+    if !forward { return state * 2 }
+    if code == 22 || code == 21 {
+        let next = if enabled { state + 1 } else { state - 1 }
+        Media.report("enabled=${!enabled}")
+        return next * 2 + 1
+    }
+    if code == 23 {
+        let ok = toggle({ op, value => Media.player(op, value) }, { line => Media.report(line) })
+        return state * 2 + if ok { 1 } else { 0 }
+    }
+    let p = Adapter { request: .None, restore_live_edge: state < 2 }
+    let handled = number_seek.handle_with(mut p, enabled, code,
+        { _ =>
+            let present = Media.player(1, 0) == 1
+            Media.report("available=$present")
+            present
+        },
+        { _ =>
+            let duration = Media.player(2, 0)
+            Media.report("read=$duration")
+            duration
+        },
+        { q, ms =>
+            q.request = .Some(ms)
+            q.applied = seek(ms, { op, value => Media.player(op, value) })
+            let ok: i32 = if q.applied { 1 } else { 0 }
+            Media.report("set=$ms ok=$ok")
+        },
+        { q, ms =>
+            if !q.applied { return }
+            q.restore_live_edge = false
+            Media.report("notify=$ms restore_live_edge=${q.restore_live_edge}")
+        },
+        { q, ms =>
+            if !q.applied { return }
+            let seconds = ms / 1000
+            let tail = seconds % 60
+            let pad = if tail < 10 { "0" } else { "" }
+            Media.report("feedback=$ms text=${seconds / 60}:$pad$tail")
+        })
+    if p.request is .Some(ms) {
+        Media.report("handled=$handled requested=$ms applied=${p.applied}")
+    } else {
+        Media.report("handled=$handled requested=none")
+    }
+    let next = if p.restore_live_edge { state } else { 2 + state % 2 }
+    next * 2 + if handled { 1 } else { 0 }
+}
+
+@export("lifecycle")
+pub fn lifecycle(opening: i32, saved: i64, playing: i32, target_us: i64) -> i64 needs { Media } {
+    window(opening, saved, playing, target_us,
+        { op, value => Media.player(op, value) }, { line => Media.report(line) })
+}
+
+priv fn window(opening: i32, saved: i64, playing: i32, target_us: i64,
+    player: (i32, i64) -> i64, report: str -> ()) -> i64 {
+    if opening == 0 {
+        let position = if target_us >= 0 { target_us / 1000 } else { player(4, 0) }
+        let ok = player(8, 0)
+        report("release position=$position ok=$ok playing=$playing")
+        return position
+    }
+    let prepared = player(0, 0)
+    report("prepare=$prepared saved=$saved")
+    if prepared != 1 { return saved }
+    if saved >= 0 {
+        let ok = player(3, saved)
+        report("restore=$saved ok=$ok")
+        if ok != 1 { return saved }
+        if playing == 0 {
+            report("restored paused")
+            return saved
+        }
+    }
+    let started = player(6, 0)
+    report("started=$started")
+    saved
+}
+
+test "paused Home keeps the pending request and failed restore never starts" {
+    let calls: Vec<i32> = []
+    let saved = window(0, -1, 0, 30000000, { op, _ =>
+        calls.push(op)
+        1
+    }, { _ => () })
+    assert saved == 30000 && calls == [8]
+    let _ = window(1, saved, 0, -1, { op, value =>
+        calls.push(op)
+        if op == 3 { assert value == saved }
+        1
+    }, { _ => () })
+    assert calls == [8, 0, 3]
+    calls.clear()
+    let _ = window(1, saved, 1, -1, { op, _ =>
+        calls.push(op)
+        if op == 3 { 0 } else { 1 }
+    }, { _ => () })
+    assert calls == [0, 3]
+}
+
+test "single press adapter" {
+    assert number_seek.single_down(action(1), action(0))
+    assert !number_seek.single_down(action(0), action(0))
+    assert !number_seek.single_down(action(0), action(1))
+    assert !number_seek.single_down(action(2), action(0))
+    assert compare(1, 1, 10, 1, -5, 11234, -1) == 1
+    assert compare(1, 1, 10, 100000, 100000, 11234, 30001) == 0
+}
+
+priv fn present(pts_us: i64, target_us: i64) -> bool {
+    pts_us >= 0 && pts_us >= target_us
+}
+
+priv fn exact(pts_us: i64, expected_us: i64) -> bool {
+    expected_us >= 0 && pts_us == expected_us
+}
+
+@export("poll_delay")
+pub fn poll_delay(playing: i32, target_us: i64, delay_ms: i32) -> i32 {
+    if playing == 1 || target_us >= 0 { delay_ms } else { -1 }
+}
+
+test "paused playback decodes until the first eligible frame then waits for input" {
+    assert poll_delay(0, 30000000, 0) == 0
+    assert poll_delay(0, 0, 5) == 5
+    assert poll_delay(0, -1, 100) == -1
+    assert poll_delay(1, -1, 100) == 100
+}
+
+@export("sample")
+pub fn sample(target_us: i64) -> i32 needs { Media } {
+    output(target_us, { op, value => Media.player(op, value) }, { line => Media.report(line) })
+}
+
+priv fn output(target_us: i64, player: (i32, i64) -> i64, report: str -> ()) -> i32 {
+    let pts = player(9, 0)
+    if pts == -1 { return 5 }
+    let show = present(pts, target_us)
+    if show {
+        if target_us >= 0 && !exact(pts, target_us) {
+            report("first_us=$pts expected_us=$target_us exact=false planted_plus_frame=${exact(pts, target_us + 100000)}")
+            let _ = player(12, 0)
+            return 0
+        }
+        return dispatch(pts, target_us, player, report)
+    }
+    let result = player(10, 0)
+    report("output_us=$pts target_us=$target_us render=false ok=$result")
+    if result == 1 && target_us >= 0 && player(5, 0) < 0 {
+        report("ended before target_us=$target_us")
+        let _ = player(12, 0)
+    }
+    0
+}
+
+priv fn timely(requested_ns: i64, dispatch_ns: i64) -> bool {
+    dispatch_ns > 0 && dispatch_ns - requested_ns <= 16666667
+}
+
+priv fn dispatch(pts: i64, target_us: i64, player: (i32, i64) -> i64, report: str -> ()) -> i32 {
+    let now = player(15, 0)
+    let anchor_ns = player(13, -1)
+    let anchor_us = if anchor_ns == 0 {
+        let start_us = if target_us >= 0 { pts } else { player(4, 1) }
+        let _ = player(14, start_us)
+        let _ = player(13, now)
+        start_us
+    } else { player(14, -1) }
+    let start_ns = if anchor_ns == 0 { now } else { anchor_ns }
+    if now <= 0 || pts < anchor_us || pts - anchor_us > (std.i64.MAX - start_ns) / 1000 {
+        report("invalid clock pts_us=$pts anchor_us=$anchor_us anchor_ns=$start_ns now_ns=$now")
+        let _ = player(12, 0)
+        return 0
+    }
+    let requested_ns = start_ns + (pts - anchor_us) * 1000
+    let early_ns = requested_ns - now
+    if early_ns > 10000000 {
+        let wait_ns = early_ns - 10000000
+        return ((std.num.min(wait_ns, 50000000) + 999999) / 1000000).to_i32()
+    }
+    let dispatch_ns = player(10, requested_ns)
+    let result: i32 = if dispatch_ns > 0 { 1 } else { 0 }
+    report("output_us=$pts target_us=$target_us render=true ok=$result requested_ns=$requested_ns dispatch_ns=$dispatch_ns")
+    if !timely(requested_ns, dispatch_ns) {
+        report("deadline_failed pts_us=$pts requested_ns=$requested_ns dispatch_ns=$dispatch_ns")
+        let _ = player(12, 0)
+        return 0
+    }
+    if target_us >= 0 {
+        let matched = exact(pts, target_us)
+        report("first_us=$pts expected_us=$target_us exact=$matched planted_plus_frame=${exact(pts, target_us + 100000)}")
+        report("trial=exact_output")
+    }
+    0
+}
+
+test "an empty buffer cannot satisfy a pending seek" {
+    let calls: Vec<i32> = []
+    let delay = output(30000000, { op, value =>
+        calls.push(op)
+        if op == 9 { return -2 }
+        if op == 10 { assert value == 0 }
+        1
+    }, { line => assert !line.contains("trial=exact_output") })
+    assert delay == 0 && calls == [9, 10, 5]
+}
+
+test "last picture remains eligible and empty EOS fails an outstanding seek" {
+    let releases: Vec<i64> = []
+    let now: i64 = 100000000000
+    let delay = output(30000000, { op, value =>
+        if op == 9 { return 30000000 }
+        if op == 15 { return now }
+        if op == 13 || op == 14 { return 0 }
+        assert op == 10
+        releases.push(value)
+        now
+    }, { _ => () })
+    assert delay == 0 && releases == [now]
+    let early: Vec<i64> = [-2, 29900000]
+    for pts in early {
+        let failed = false
+        let _ = output(30000000, { op, value =>
+            if op == 9 { return pts }
+            if op == 5 { return -1 }
+            if op == 12 { failed = true }
+            if op == 10 { releases.push(value) }
+            1
+        }, { _ => () })
+        assert failed
+    }
+    assert releases == [now, 0, 0]
+}
+
+test "reject early presentation and detect a late frame" {
+    let calls: Vec<i32> = []
+    let _ = output(30000000, { op, _ =>
+        calls.push(op)
+        if op == 9 { return 30100000 }
+        1
+    }, { _ => () })
+    assert calls == [9, 12]
+    assert !present(29999999, 30000000)
+    assert present(30000000, 30000000)
+    assert present(30100000, 30000000)
+    assert exact(30000000, 30000000)
+    assert !exact(30100000, 30000000)
+    assert !exact(30000000, 30100000)
+    assert !exact(-1, -1)
+    assert !present(-1, -1)
+    assert exact(43900000, 43900 * 1000)
+    assert !exact(44000000, 43900 * 1000)
+}
+
+test "dispatch keeps its anchor and rejects a one nanosecond excess" {
+    let anchor: i64 = 100000000000
+    let deadline = anchor + 100000000
+    let now = deadline - 11000000
+    let dispatched = false
+    let failed = false
+    let lateness: Vec<i64> = [16666667, 16666668]
+    for late in lateness {
+        assert dispatch(30100000, -1, { op, _ =>
+            if op == 15 { return now }
+            if op == 13 { return anchor }
+            if op == 14 { return 30000000 }
+            assert false
+            0
+        }, { _ => () }) == 1
+        let _ = dispatch(30100000, -1, { op, value =>
+            if op == 15 { return deadline - 10000000 }
+            if op == 13 { return anchor }
+            if op == 14 { return 30000000 }
+            if op == 10 {
+                assert value == deadline
+                dispatched = true
+                return deadline + late
+            }
+            assert op == 12
+            failed = true
+            0
+        }, { _ => () })
+        assert dispatched && failed == (late == 16666668)
+    }
+}
