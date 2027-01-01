@@ -84,6 +84,12 @@ The original discards trailing empty fields. It appends only one field to an old
 
 Missing input, rejected field counts and unsupported conversions have separate outcomes. Non-ASCII numeric text and a frame rate that overflows to infinity require the original reader. Keep Android responsible for storage, track reconstruction and defaults. Removing both format_record files leaves that path unchanged.
 
+## Subtitle track comparison
+
+[Subtitle comparisons](../common/blood/subtitle_track.blood) use supplied format languages in their original order. The left label loses region and description suffixes and a trailing star before prefix matching. The original uses the same star for translated and automatically generated tracks. A parenthesized description alone does not mark a track.
+
+For fr followed by fr*, the original returned 1 for both bounds and comparison. Reversing them returned 0 and -1. Supply the locale language for casing. Keep the original path for unsupported casing, format construction and group selection. Remove both subtitle_track files together to undo this step.
+
 ## Subtitle text
 
 Use one [SubtitlePresentation](../common/blood/subtitles.blood) per subtitle manager. Call `on_cues` with the selected text cues in callback order. A cue ending in a space or line feed updates the previous text without emitting a cue. Other cues remove repeated text using that state. The view keeps the last emitted result.

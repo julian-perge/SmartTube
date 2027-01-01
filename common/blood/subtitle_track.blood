@@ -1,0 +1,85 @@
+namespace number_seek
+
+pub struct SubtitleFormat {
+    pub language: Option<str>
+}
+
+@derive(Copy)
+pub struct UnsupportedSubtitleCasing {}
+
+pub fn subtitle_is_auto(language: Option<str>) -> bool {
+    language is .Some(text) && text.ends_with("*")
+}
+
+priv fn subtitle_suffix_start(line: str, parenthesized: bool) -> u64 {
+    let token = if parenthesized { " (" } else { " - " }
+    let at = line.find(token) ?? line.len()
+    if parenthesized && at < line.len() && !line[at + 2..line.len()].contains(") - ") {
+        return line.len()
+    }
+    at
+}
+
+priv fn remove_subtitle_suffix(text: str, parenthesized: bool) -> str {
+    let start = 0u64
+    let trimmed = ""
+    for (at, c) in text.char_indices() {
+        let scalar: u32 = c
+        if scalar == 0x0A || scalar == 0x0D || scalar == 0x85 || scalar == 0x2028 || scalar == 0x2029 {
+            let cut = start + subtitle_suffix_start(text[start..at], parenthesized)
+            if cut < at {
+                trimmed.push(text[0..cut])
+                trimmed.push(text[at..text.len()])
+                return move trimmed
+            }
+            start = at + std.text.decode_char(text, at).len
+        }
+    }
+    let cut = start + subtitle_suffix_start(text[start..text.len()], parenthesized)
+    trimmed.push(text[0..cut])
+    move trimmed
+}
+
+pub fn subtitle_trim(language: Option<str>) -> Option<str> {
+    let .Some(text) = language else { return .None }
+    let without_region = remove_subtitle_suffix(text, true)
+    let trimmed = remove_subtitle_suffix(without_region, false)
+    if trimmed.ends_with("*") {
+        return .Some(trimmed[0..trimmed.len() - 1].clone())
+    }
+    .Some(move trimmed)
+}
+
+pub fn subtitle_trim_if_auto(language: Option<str>) -> Option<str> {
+    if subtitle_is_auto(language) { subtitle_trim(language) } else { language.clone() }
+}
+
+priv fn subtitle_prefix_matches(left: Option<str>, right: Option<str>, locale_language: str)
+    -> bool fails { UnsupportedSubtitleCasing } {
+    let .Some(candidate) = right else { return left.is_none() }
+    let .Some(prefix) = subtitle_trim(left) else { return false }
+    try {
+        let normalized_candidate = normalize_audio_language(candidate, locale_language)?
+        let normalized_prefix = normalize_audio_language(prefix, locale_language)?
+        normalized_candidate.starts_with(normalized_prefix)
+    } catch {
+        UnsupportedLanguageCasing {} => fail UnsupportedSubtitleCasing {}
+    }
+}
+
+pub fn subtitle_in_bounds(left: Option<SubtitleFormat>, right: Option<SubtitleFormat>, locale_language: str)
+    -> i32 fails { UnsupportedSubtitleCasing } {
+    let .Some(target) = left else { return -1 }
+    let .Some(candidate) = right else { return 1 }
+    if !subtitle_prefix_matches(target.language, candidate.language, locale_language)? { return -1 }
+    if subtitle_is_auto(candidate.language) { 1 } else { 0 }
+}
+
+pub fn compare_subtitle(left: Option<SubtitleFormat>, right: Option<SubtitleFormat>, locale_language: str)
+    -> i32 fails { UnsupportedSubtitleCasing } {
+    let .Some(a) = left else { return -1 }
+    let .Some(b) = right else { return 1 }
+    if !subtitle_prefix_matches(a.language, b.language, locale_language)? { return -1 }
+    if !subtitle_is_auto(a.language) { return 1 }
+    if subtitle_is_auto(b.language) { 0 } else { -1 }
+}
