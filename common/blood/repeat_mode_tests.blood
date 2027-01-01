@@ -1,0 +1,43 @@
+namespace number_seek
+
+test "repeat cycles from the button state and unknown states select all" {
+    let cases: [(i32, i32); 11] = [
+        (2, 3), (3, 4), (4, 5), (5, 6), (6, 0), (0, 1), (1, 2),
+        (-1, 2), (7, 2), (std.i32.MIN, 2), (std.i32.MAX, 2)
+    ]
+    for (button, expected) in cases {
+        assert next_repeat_mode(button) == expected
+        assert apply_repeat_mode(false, button) is .None
+        let change = apply_repeat_mode(true, button)
+        assert change is .Some(update) && update.saved_mode == expected && update.button_state == expected
+    }
+}
+
+test "video load displays close or the raw saved mode without requiring a runtime mode" {
+    let short = RepeatVideo { finish_on_ended: false, belongs_to_shorts_group: true }
+    let finishing = RepeatVideo { finish_on_ended: true, belongs_to_shorts_group: true }
+    assert repeat_button_on_video_loaded(false, 4, short) is .None
+    assert repeat_button_on_video_loaded(false, 4, finishing) is .None
+    assert repeat_button_on_video_loaded(true, -42, short) is .Some(mode) && mode == -42
+    assert runtime_playback_mode(-42, .Some(short), true) == 3
+    let button = repeat_button_on_video_loaded(true, 4, finishing)
+    assert button is .Some(mode) && mode == 1
+    let change = apply_repeat_mode(true, button ?? -1)
+    assert change is .Some(update) && update.saved_mode == 2 && update.button_state == 2
+}
+
+test "end of playback prioritizes finish then the Shorts loop and retains unknown saved values" {
+    let saved: i32 = -42
+    let cases: [(bool, bool, bool, i32); 8] = [
+        (false, false, false, saved), (false, false, true, saved),
+        (false, true, false, saved), (false, true, true, 3),
+        (true, false, false, 1), (true, false, true, 1),
+        (true, true, false, 1), (true, true, true, 1)
+    ]
+    for (finish, shorts, loop_shorts, expected) in cases {
+        let video = RepeatVideo { finish_on_ended: finish, belongs_to_shorts_group: shorts }
+        assert runtime_playback_mode(saved, .Some(video), loop_shorts) == expected
+    }
+    assert runtime_playback_mode(saved, .None, false) == saved
+    assert runtime_playback_mode(saved, .None, true) == saved
+}
