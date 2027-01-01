@@ -118,6 +118,14 @@ Run `tv replay-fire-metrics DIR` with separate API 28 captures named `launch.log
 
 Read the launch times separately. The API 28 launch record omits the process ID and launch state. Match the memory and graphics process IDs and check both memory totals against the summary. Compare runs only when the inputs and sampling schedule match.
 
+## Fire TV card replay
+
+Capture both sides on AFTSSS. Follow the [focus replay](#fire-tv-focus-replay) sequence and filenames with the original F-Droid debug app. Keep the older AFTKA captures separate. Put the five new references and six [probe hierarchies](../tools/browse/README.md) in one directory. Name the probe files initial.xml, right.xml, left.xml, down.xml, return.xml and up.xml. Use return.xml for the first capture after Home and reopen.
+
+Run `tv replay-fire-cards DIR`. Expect `rectangles=72`. The checker compares six rectangles per card across two columns and six states. It uses the focused row in the original and the horizontal position in the probe. Down and Return must both show Live on the left and progress on the right. The other states require New on the right and progress on the left. A stale row can have identical bounds.
+
+Keep captures private. This check does not compare text content, progress percentage, rendered pixels or key events. Removing the command, card checks and tests and restoring focus.blood leaves the device apps unchanged.
+
 ## Fire TV focus replay
 
 Start on the first card of the first row in the original F-Droid debug app on AFTKA, API 28, at 1920 by 1080 and 320 dpi. Save the initial UI hierarchy and one after each of Right, Left, Down and Up. Keep the captures private.
