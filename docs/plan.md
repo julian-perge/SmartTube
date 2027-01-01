@@ -94,6 +94,12 @@ Compare the first two fully visible cards in the settled left-to-right Browse ro
 
 `GridFragmentHelper` distributes the spare row width across the cards. `BaseCardView` pivots the focus zoom about the main image. Use the compiled Leanback small zoom fraction when rounding each edge. Substituting a literal 1.10 moves the title top by one pixel. Check the image, clip strip, information field and both text rectangles in the focused and unfocused states. Leave text measurement, artwork, transitions and other layouts with the original renderer.
 
+## Settled Browse pairs
+
+Call [settled_browse_pair](../common/blood/browse_pair.blood) with ordered focus rows, matching card data, overlay resources and the current selection. Pass `.None` to bind the current pair. With a direction, the function checks the current pair before moving and validates both destination cards before returning their bounds and overlay commands.
+
+Keep the previous selection if the call fails. A row change can keep the first card ID while replacing the second card. Use both row and card identities. This model covers only the first two cards at rest. The original UI still scrolls, measures text, draws cards and handles unsupported moves. Removing the pair model and its tests leaves that UI unchanged.
+
 ## Browse focus movement
 
 Use [move_browse_focus](../common/blood/browse_focus.blood) for ordered, loaded rows of focusable cards in a left-to-right layout. Supply the current row and column with stable row and card IDs. If either ID has changed, refresh the selection before moving.
