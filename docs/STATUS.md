@@ -82,6 +82,7 @@ Combined audio and video remain open. One run reached the full audio playback he
 | [DASH seek ranges](plan.md#dash-seek-ranges) | Blood combines the first representation indexes for one period. The original player still supplies manifest updates and live timing. |
 | [Finite DASH indexes](plan.md#finite-dash-indexes) | Blood matched 59 lookups and 27 start and duration pairs for fixed templates and expanded timelines. The comparison excludes XML parsing and live updates. |
 | [PCM playback position](plan.md#pcm-playback-position) | The offline selector handles raw and smoothed head readings, timestamps and latency. The player still owns the final media clock. |
+| [Audio renderer position](plan.md#audio-renderer-position) | Blood tracks the renderer clock across seeks, missing readings and pauses. Java still runs playback. |
 | [Audio timestamp polling](plan.md#audio-timestamp-polling) | The offline poller tracks sample availability, frame wrap and startup. Hardware sampling and playback position selection remain in the original player. |
 | [Fire TV AAC timestamps](plan.md#fire-tv-aac-timestamps) | The offline mapping selected the 3,360,000 frames after the 30-second seek and a shorter window of 720,384 frames. It assumes the observed priming behavior. |
 | [Decoded audio frames](plan.md#decoded-audio-frames) | The [offline helper](plan.md#decoded-audio-frames) selected 3,360,000 contiguous frames after a 30-second seek in silent AAC. The device decoder and audio clock still need separate checks. |

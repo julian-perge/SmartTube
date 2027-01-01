@@ -1,0 +1,74 @@
+namespace sidx
+
+@derive(Copy)
+pub struct RendererPosition {
+    priv current_us: i64
+    priv started: bool
+    priv allow_first_buffer_discontinuity: bool
+    priv allow_sink_discontinuity: bool
+}
+
+pub fn RendererPosition.new() -> RendererPosition {
+    RendererPosition {
+        current_us: 0
+        started: false
+        allow_first_buffer_discontinuity: false
+        allow_sink_discontinuity: false
+    }
+}
+
+pub fn RendererPosition.reset_position(mut renderer: RendererPosition, position_us: i64, flush_sink: () -> ()) {
+    flush_sink()
+    renderer.current_us = position_us
+    renderer.allow_first_buffer_discontinuity = true
+    renderer.allow_sink_discontinuity = true
+}
+
+pub fn RendererPosition.start(mut renderer: RendererPosition, play_sink: () -> ()) {
+    renderer.started = true
+    play_sink()
+}
+
+pub fn RendererPosition.stop<T>(
+    mut renderer: RendererPosition,
+    source_ended: bool,
+    mut sink: T,
+    observe_sink: (mut T, bool) -> i64,
+    pause_sink: (mut T) -> (),
+) {
+    renderer.started = false
+    renderer.update_position(observe_sink(mut sink, source_ended))
+    pause_sink(mut sink)
+}
+
+pub fn RendererPosition.position_us(mut renderer: RendererPosition, source_ended: bool, observe_sink: (bool) -> i64) -> i64 {
+    if renderer.started {
+        renderer.update_position(observe_sink(source_ended))
+    }
+    renderer.current_us
+}
+
+pub fn RendererPosition.queue_input(mut renderer: RendererPosition, time_us: i64, decode_only: bool) {
+    if renderer.allow_first_buffer_discontinuity && !decode_only {
+        let delta = time_us.wrapping_sub(renderer.current_us)
+        if delta != std.i64.MIN && (delta < -500000 || delta > 500000) {
+            renderer.current_us = time_us
+        }
+        renderer.allow_first_buffer_discontinuity = false
+    }
+}
+
+pub fn RendererPosition.sink_discontinuity(mut renderer: RendererPosition) {
+    renderer.allow_sink_discontinuity = true
+}
+
+priv fn RendererPosition.update_position(mut renderer: RendererPosition, position_us: i64) {
+    if position_us != std.i64.MIN {
+        renderer.current_us = if renderer.allow_sink_discontinuity {
+            position_us
+        } else {
+            std.num.max(renderer.current_us, position_us)
+        }
+        renderer.allow_sink_discontinuity = false
+    }
+}
