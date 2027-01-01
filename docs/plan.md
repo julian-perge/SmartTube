@@ -153,6 +153,12 @@ Run `tv replay-fire-seek DIR` from a native build of `tools/tv`. Keep the logs p
 
 Both players must consume 3 and request 30,000 ms. Check the callback, original position and frame advance, all 50 suppressed outputs and the first submitted frame at 30 seconds. The two key-up records must stay together. They can occur before, during or after preroll, before the first visible submission. Reject a dispatch more than 20,000,000 ns early or 16,666,667 ns late. The logs cannot establish which frame the original displayed first or when the panel showed either picture.
 
+## Repeat mode
+
+[Repeat mode](../common/blood/repeat_mode.blood) advances from the button state. The caller saves the new mode before updating the button. Close and unrecognized button states cycle to All. A missing player suppresses the update.
+
+Loading a video displays the saved mode unless the video must close on completion. When playback ends, that close request still takes priority. Otherwise the Shorts loop setting can select One even when the button displays another mode.
+
 ## Number keys
 
 [PlayerData.restoreState](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerData.java#L782) reads `video_player_data` for the selected profile. Pass that record to [`enabled_from_player_data`](../common/blood/lib.blood) and use the result as the handler's `enabled` argument. Pass an empty string for a missing record. Field 43 is zero-based. Java splits on `%OB%` and drops trailing empty fields. A missing field enables seeking. An empty field followed by a nonempty one disables it. A present value must equal `true` ignoring case, with no whitespace trimming.
