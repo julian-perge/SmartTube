@@ -1,0 +1,98 @@
+namespace number_seek
+
+priv fn received_link(link: str) -> IntentRoute {
+    route_intent(.Splash, .View, .Some(link.clone()), .None, IntentNavigation {}, IntentFlags {})
+}
+
+test "intent route search and form parameters" {
+    let base = "https://youtube.com"
+    for (url, text) in [
+        ("https://www.youtube.com/results?search_query=red+fox", "red fox"),
+        ("youtube://search?query=blue%20sky", "blue sky"),
+        ("$base/results?q=a%2Bb", "a+b"),
+        ("$base/results?q=one&q=two", "one"),
+        ("$base/results?q=low&query=mid&search_query=high", "high"),
+        ("$base/watch?v=AbCdEf12345&q=fox", "fox"),
+        ("$base/results?q=&x=1", ""),
+        ("$base/results?q=one;query=two", "two"),
+        ("$base/results?%71=%E2%98%83", "☃"),
+        ("$base/query/path?q=query", "path"),
+        ("$base/query/path?query=form", "form"),
+        ("$base/query/path?query&query=ignored&x=1", "path"),
+        ("$base/results?q=red fox|", "red fox|"),
+        ("$base/results?q=red#fox", "redfox"),
+        ("$base/watch?v=AbCdEf12345&q=test&list=PL_TEST", "test")
+    ] {
+        assert received_link(url) == .Search(text.clone(), false)
+    }
+    assert received_link("$base/results?q=") == .Default(.Browse, true)
+    assert received_link("$base/results?q=fox&x=method=play") == .Search("fox", true)
+}
+
+test "intent route time tokens" {
+    for (suffix, time) in [
+        ("", -1i64), ("&t=0", 0), ("&t=90", 90000), ("&t=90s", 90000),
+        ("&t=1m30s", 90000), ("&t=1H2M3S", 3723000), ("&t=1m2m", 180000),
+        ("&t=1:30", 31000), ("&t=-5", 5000), ("&t=1.5", 6000), ("&t=500ms", -1),
+        ("&t=2d", -1), ("&t=abc", -1), ("&t=9223372036854775808", -1),
+        ("&t=5&t=10", 5000), ("&start=30", -1)
+    ] {
+        assert received_link("https://www.youtube.com/watch?v=AbCdEf12345$suffix") ==
+            .Watch("AbCdEf12345", time, false, false, true)
+    }
+}
+
+test "intent route video candidate priority" {
+    let watch = "https://youtube.com/watch"
+    assert received_link("$watch?v=short") == .Default(.Browse, true)
+    assert received_link("https://youtu.be/AbCdEf12345?v=short") == .Default(.Browse, true)
+    assert received_link("https://example.com/watch?v=abcde.f ghi") ==
+        .Watch("abcde.f ghi", -1, false, false, true)
+    assert received_link("$watch?video_ids=AbCdEf12345,second") ==
+        .Watch("AbCdEf12345", -1, false, false, true)
+    assert received_link("$watch?v=AbCdEf12345&channel=UC_TEST") == .Unsupported
+    assert received_link("$watch?v=AbCdEf12345&list=PL_TEST") == .Unsupported
+}
+
+test "intent route dispatch and navigation" {
+    let cold = IntentNavigation {}
+    let flags = IntentFlags {}
+    let link: Option<str> = .Some("https://youtu.be/AbCdEf12345?t=9")
+    assert route_intent(.Splash, .Send, .None, link, cold, flags) ==
+        .Watch("AbCdEf12345", 9000, false, false, true)
+    assert route_intent(.Splash, .Send, .None, .Some("hello"), cold, flags) ==
+        .Default(.Browse, true)
+    assert route_intent(.Splash, .Send, .None, .Some("AbCdEf12345"), cold, flags) ==
+        .Watch("AbCdEf12345", -1, false, false, true)
+    assert route_intent(.Splash, .Send, .Some("https://youtube.com/results?q=data"), link, cold, flags) ==
+        .Search("data", false)
+    assert route_intent(.Splash, .View, .Some(""), link, cold, flags) == .Default(.Browse, true)
+    assert route_intent(.Splash, .Main, .None, .None, cold, flags) == .Default(.Browse, false)
+    let stacked = IntentNavigation { stack_top: .Some(.SearchTags), default_top: .Some(.Playback) }
+    assert route_intent(.Splash, .Main, .None, .None, stacked, flags) == .Default(.SearchTags, false)
+    stacked.playback_in_background = true
+    assert route_intent(.Splash, .Main, .None, .None, stacked, flags) == .Default(.Playback, false)
+    assert route_intent(.Splash, .Search, .None, .None, cold, flags) == .Default(.Browse, false)
+    assert route_intent(.Searchable, .Search, .None, .None, cold, flags) == .FinishWithoutNavigation
+    let suggestion: Option<str> = .Some("content://suggestions/1")
+    assert route_intent(.Searchable, .Search, suggestion, .None, cold, flags) == .FinishWithoutNavigation
+    let cached = IntentNavigation { suggestion_video_id: .Some("AbCdEf12345") }
+    assert route_intent(.Searchable, .Search, suggestion, .None, cached, flags) ==
+        .Watch("AbCdEf12345", -1, false, false, false)
+}
+
+test "intent route flags and deferred input" {
+    let link: Option<str> = .Some("https://youtu.be/AbCdEf12345")
+    let cold = IntentNavigation {}
+    let flags = IntentFlags { finish_on_ended: true, incognito: true, restart: true }
+    assert route_intent(.Splash, .View, link, .None, cold, flags) ==
+        .Watch("AbCdEf12345", -1, true, true, false)
+    let visible = IntentNavigation { top_visible: true, playback_has_video: true }
+    assert route_intent(.Splash, .View, link, .None, visible, IntentFlags {}) ==
+        .Watch("AbCdEf12345", -1, false, false, false)
+    assert route_intent(.Splash, .View, link, .None, visible, IntentFlags { add_to_queue: true }) ==
+        .Unsupported
+    assert received_link("vnd.youtube:AbCdEf12345") == .Unsupported
+    assert received_link("https://youtube.com/results?q=%ZZ") == .Unsupported
+    assert received_link("https://youtube.com/watch?v=AbCdEf12345&t=9223372036854775807") == .Unsupported
+}
