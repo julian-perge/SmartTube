@@ -7,7 +7,7 @@ description: Verify SmartTube F-Droid debug launch and D-pad Right or standalone
 
 ## Build the driver
 
-Use Blood 0.0.28 and a POSIX shell. Set RUN to an absolute path for a new private evidence directory outside Git. From the repository root run the following commands.
+Use Blood 0.0.29 and a POSIX shell. Set RUN to an absolute path for a new private evidence directory outside Git. From the repository root run the following commands.
 
 ```sh
 mkdir -m 700 "$RUN"

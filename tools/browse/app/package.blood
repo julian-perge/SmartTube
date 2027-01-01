@@ -1,0 +1,8 @@
+Package {
+    name: "browse"
+    version: "0.1.0"
+    deps: [Dep { name: "number_seek" }]
+    ffi: Ffi {
+        symbols: ["grid_restore", "grid_step", "valid_display", "valid_card", "view_field", "bind_pair", "card_identity"]
+    }
+}
