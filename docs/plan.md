@@ -268,6 +268,12 @@ The manager can restore the previous winner at a group boundary. Flattening grou
 
 Keep a missing left codec error separate from an empty selection. Android still builds the groups, checks the device, applies overrides and starts playback. Removing both video_match files leaves the pair comparisons available.
 
+## Decoded audio frames
+
+Give [pcm_window](../exoplayer-amzn-2.10.6/blood/pcm_window.blood) the first decoded frame on the media timeline, the packet length, the seek position and the exclusive end. Use whole interleaved frames for all four values. Map timestamps and account for decoder trimming before calling it. A negative packet start can represent encoder delay. The result distinguishes an empty interval from arithmetic overflow.
+
+In a 100-second silent stereo AAC fixture at 48 kHz, the 30-second seek fell 256 frames into a packet. The first slice kept 768 frames. A full final packet needed only 512 frames. A decoder that already removed the padding needs no further end trim. Verify device output before connecting the helper to the audio sink. Remove both pcm_window files together to undo this step.
+
 ## DASH format selection
 
 For an ordinary on-demand stream, [select_dash_formats](../exoplayer-amzn-2.10.6/blood/formats.blood) returns the original input indices for one MP4 or WebM video or audio set. Pass the extracted codec string, numeric tag and nonnegative height and bitrate. Set `has_url` for any non-null URL, including an empty string. Formats without a URL or a tag above 50 are skipped.

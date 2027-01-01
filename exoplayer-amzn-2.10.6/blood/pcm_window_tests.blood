@@ -1,0 +1,37 @@
+namespace sidx
+
+test "PCM window keeps whole frames between seek and exclusive media end" {
+    assert pcm_window(1438720, 1024, 1440000, 4800000) == .NoOverlap
+    assert pcm_window(1439744, 1024, 1440000, 4800000) ==
+        .Submit { offset_frames: 256, frame_count: 768 }
+    assert pcm_window(1440768, 1024, 1440000, 4800000) ==
+        .Submit { offset_frames: 0, frame_count: 1024 }
+    assert pcm_window(4799488, 1024, 1440000, 4800000) ==
+        .Submit { offset_frames: 0, frame_count: 512 }
+    assert pcm_window(4800000, 1024, 1440000, 4800000) == .NoOverlap
+    assert pcm_window(1439744, 1024, 1440000, 1440001) ==
+        .Submit { offset_frames: 256, frame_count: 1 }
+}
+
+test "PCM window excludes negative preroll and empty ranges" {
+    assert pcm_window(-1024, 1024, -512, 100) == .NoOverlap
+    assert pcm_window(-2, 5, -1, 2) == .Submit { offset_frames: 2, frame_count: 2 }
+    assert pcm_window(-2, 5, 1, 2) == .Submit { offset_frames: 3, frame_count: 1 }
+    assert pcm_window(-2, 5, -1, -1) == .NoOverlap
+    assert pcm_window(-2, 5, -1, 0) == .NoOverlap
+    assert pcm_window(1, 0, 0, 2) == .NoOverlap
+    assert pcm_window(1, 8, 3, 3) == .NoOverlap
+    assert pcm_window(1, 8, 4, 3) == .NoOverlap
+}
+
+test "PCM window distinguishes unsupported end arithmetic from no overlap" {
+    assert pcm_window(std.i64.MAX, 0, 0, std.i64.MAX) == .NoOverlap
+    assert pcm_window(std.i64.MAX, 1, 0, std.i64.MAX) == .UnsupportedArithmetic
+    assert pcm_window(std.i64.MAX, 1, 0, 0) == .UnsupportedArithmetic
+    assert pcm_window(std.i64.MAX - 1, 1, 0, std.i64.MAX) ==
+        .Submit { offset_frames: 0, frame_count: 1 }
+    assert pcm_window(std.i64.MIN, std.i64.MIN.to_u64(), 0, 1) == .NoOverlap
+    assert pcm_window(std.i64.MIN, std.u64.MAX, 1, 2) ==
+        .Submit { offset_frames: std.i64.MIN.to_u64() + 1, frame_count: 1 }
+    assert pcm_window(std.i64.MIN + 1, std.u64.MAX, 1, 2) == .UnsupportedArithmetic
+}

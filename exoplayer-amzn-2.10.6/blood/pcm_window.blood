@@ -1,0 +1,25 @@
+namespace sidx
+
+@derive(Copy, Eq)
+pub enum PcmWindow {
+    NoOverlap,
+    UnsupportedArithmetic,
+    Submit { offset_frames: u64, frame_count: u64 },
+}
+
+pub fn pcm_window(
+    first_frame: i64,
+    decoded_frames: u64,
+    seek_frame: i64,
+    media_end_exclusive: i64,
+) -> PcmWindow {
+    let sign_bit = std.i64.MIN.to_u64()
+    let packet_start = first_frame.to_u64() ^ sign_bit
+    let packet_end = packet_start.checked_add(decoded_frames) ?? return .UnsupportedArithmetic
+    let media_start = std.num.max(seek_frame, 0).to_u64() ^ sign_bit
+    let media_end = media_end_exclusive.to_u64() ^ sign_bit
+    let start = std.num.max(packet_start, media_start)
+    let end = std.num.min(packet_end, media_end)
+    if end <= start { return .NoOverlap }
+    .Submit { offset_frames: start - packet_start, frame_count: end - start }
+}
