@@ -1,0 +1,72 @@
+namespace sidx
+
+pub const DASH_TIME_UNSET: i64 = -9223372036854775807
+
+@derive(Copy)
+pub enum DashTrackKind { Audio, Video, Text, Other }
+
+@derive(Copy)
+pub enum DashIndexBounds {
+    Empty,
+    Unbounded { first_us: i64 },
+    Finite { first_us: i64, end_us: i64 },
+}
+
+@derive(Copy)
+pub struct DashIndexSummary {
+    pub explicit: bool
+    pub bounds: DashIndexBounds
+}
+
+pub fn DashIndexSummary.from_index(index: DashIndex, explicit: bool) -> Option<DashIndexSummary> {
+    if index.count == 0 {
+        return .Some(DashIndexSummary { explicit, bounds: .Empty })
+    }
+    let first = index.segment(index.first) ?? return .None
+    let last = index.segment(index.first + (index.count - 1)) ?? return .None
+    let end_us = last.start_us.checked_add(last.duration_us) ?? return .None
+    .Some(DashIndexSummary { explicit, bounds: .Finite { first_us: first.start_us, end_us } })
+}
+
+@derive(Copy)
+pub struct DashAdaptationIndex {
+    pub kind: DashTrackKind
+    pub first_index: Option<DashIndexSummary>
+}
+
+@derive(Copy)
+pub struct PeriodSeekInfo {
+    pub explicit: bool
+    pub start_us: i64
+    pub end_us: i64
+}
+
+pub fn PeriodSeekInfo.create(sets: [DashAdaptationIndex], period_duration_us: i64) -> PeriodSeekInfo {
+    let have_av = for set in sets {
+        if set.kind is .Audio || set.kind is .Video { break true }
+    } else { false }
+
+    let info = PeriodSeekInfo { explicit: false, start_us: 0, end_us: std.i64.MAX }
+    let seen_empty = false
+    for set in sets {
+        if have_av && set.kind is .Text { continue }
+        let .Some(index) = set.first_index else {
+            return PeriodSeekInfo { explicit: true, start_us: 0, end_us: period_duration_us }
+        }
+        info.explicit = info.explicit || index.explicit
+        match index.bounds {
+            .Empty => {
+                seen_empty = true
+                info.start_us = 0
+                info.end_us = 0
+            },
+            _ if seen_empty => {},
+            .Finite { first_us, end_us } => {
+                info.start_us = std.num.max(info.start_us, first_us)
+                info.end_us = std.num.min(info.end_us, end_us)
+            },
+            .Unbounded { first_us } => { info.start_us = std.num.max(info.start_us, first_us) },
+        }
+    }
+    info
+}

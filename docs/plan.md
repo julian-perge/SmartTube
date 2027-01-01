@@ -226,6 +226,14 @@ Higher resolution comes first, then higher bitrate. If both values match, the ea
 
 Keep the original parser for raw fields, malformed values, negative metrics, global segment lists and manifest construction. The selector excludes formats marked with global segments. It does not order language groups or choose a playback quality. Removing the selector and its tests leaves the app unchanged.
 
+## DASH seek ranges
+
+Supply [PeriodSeekInfo.create](../exoplayer-amzn-2.10.6/blood/dash_range.blood) with the first representation index for each adaptation set in manifest order. Use signed microseconds. Pass explicitness separately because a fixed template and a segment list can cover the same time interval but disagree on this flag.
+
+Intersect the ranges. Ignore text when audio or video is present. A missing index returns the whole period immediately. An empty index sets both bounds to zero. Preserve disjoint ranges as reported. The original can return a start at 51 seconds and an end at 50 seconds.
+
+If converting a finite index would overflow, use the original player. Keep that failure distinct from a missing index. The player still reads the manifest and determines the live window. Removing the two dash_range files leaves the existing segment indexes intact.
+
 ## Finite DASH indexes
 
 Use [DashIndex](../exoplayer-amzn-2.10.6/blood/dash.blood) for a fixed-duration template with a known period or for a timeline already expanded into individual segments. Pass the timescale in ticks per second, the presentation offset in ticks and the first segment number. Queries and returned times use microseconds.

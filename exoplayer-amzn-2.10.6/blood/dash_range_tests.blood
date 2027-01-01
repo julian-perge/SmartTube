@@ -1,0 +1,95 @@
+namespace sidx
+
+priv fn range_track(kind: DashTrackKind, bounds: DashIndexBounds, explicit: bool) -> DashAdaptationIndex {
+    DashAdaptationIndex { kind, first_index: .Some(DashIndexSummary { bounds, explicit }) }
+}
+
+priv fn range_index(kind: DashTrackKind, index: Option<DashIndex>, explicit: bool) -> DashAdaptationIndex {
+    let first_index: Option<DashIndexSummary> = if index is .Some(value) {
+        DashIndexSummary.from_index(value, explicit)
+    } else { .None }
+    assert first_index.is_some()
+    DashAdaptationIndex { kind, first_index }
+}
+
+priv fn range_timeline(kind: DashTrackKind, pto: i64, pairs: [(i64, i64)]) -> DashAdaptationIndex {
+    let entries = Vec.with_capacity<DashTimelineEntry>(pairs.len)
+    for pair in pairs {
+        let (start_ticks, duration_ticks) = pair
+        entries.push(DashTimelineEntry { start_ticks, duration_ticks })
+    }
+    range_index(kind, DashIndex.timeline(1000, pto, 7, entries), true)
+}
+
+priv fn assert_range(sets: [DashAdaptationIndex], duration: i64, explicit: bool, start: i64, end: i64) {
+    let info = PeriodSeekInfo.create(sets, duration)
+    assert info.explicit == explicit
+    assert info.start_us == start
+    assert info.end_us == end
+}
+
+test "DASH period range from finite fixed indexes" {
+    let fixed = DashIndex.fixed(1000, 0, 7, 13500000, 4000, .Some(10))
+    let list = range_index(.Video, fixed, true)
+    let template = range_index(.Video, fixed, false)
+    assert_range([list], 13500000, true, 0, 13500000)
+    assert_range([template], 13500000, false, 0, 13500000)
+    let mix = range_timeline(.Audio, 0, [(2000, 11000)])
+    assert_range([template, mix], 13500000, true, 2000000, 13000000)
+    let unknown = range_track(.Video, .Finite { first_us: 0, end_us: DASH_TIME_UNSET }, true)
+    assert_range([unknown], DASH_TIME_UNSET, true, 0, DASH_TIME_UNSET)
+}
+
+test "DASH period range from timelines" {
+    let video = range_timeline(.Video, 1000, [
+        (3000, 6000), (9000, 6000), (15000, 6000), (21000, 6000),
+        (27000, 6000), (33000, 6000), (39000, 6000), (45000, 6000),
+    ])
+    let audio = range_timeline(.Audio, 0, [(5000, 42000)])
+    let captions = range_timeline(.Text, 0, [(9000, 1000)])
+    let empty = range_timeline(.Video, 0, [])
+    let late = range_timeline(.Audio, 0, [(51000, 1000)])
+    assert_range([video, audio, captions], DASH_TIME_UNSET, true, 5000000, 47000000)
+    assert_range([captions], DASH_TIME_UNSET, true, 9000000, 10000000)
+    assert_range([empty, audio], DASH_TIME_UNSET, true, 0, 0)
+    assert_range([video, late], DASH_TIME_UNSET, true, 51000000, 50000000)
+    let first = range_timeline(.Video, 0, [(2000, 6000), (8000, 6000), (14000, 6000)])
+    let second = range_timeline(.Video, 0, [(0, 7000), (7000, 7000), (14000, 7000)])
+    assert_range([first], 20000000, true, 2000000, 20000000)
+    assert_range([second], DASH_TIME_UNSET, true, 0, 21000000)
+    let b = range_timeline(.Audio, 0, [(0, 8000)])
+    let c = range_timeline(.Audio, 0, [(5000, 4000)])
+    assert_range([video, c], DASH_TIME_UNSET, true, 5000000, 9000000)
+    assert_range([b, c], DASH_TIME_UNSET, true, 5000000, 8000000)
+    assert_range([first], 1000000, true, 2000000, 20000000)
+}
+
+test "DASH period range order and track presence" {
+    let missing = DashAdaptationIndex { kind: .Audio, first_index: .None }
+    let missing_text = DashAdaptationIndex { kind: .Text, first_index: .None }
+    let empty = range_track(.Video, .Empty, false)
+    let unbounded = range_track(.Audio, .Unbounded { first_us: 9 }, false)
+    let bounded = range_track(.Other, .Finite { first_us: -12, end_us: -2 }, true)
+    assert_range([], DASH_TIME_UNSET, false, 0, std.i64.MAX)
+    assert_range([empty, missing], DASH_TIME_UNSET, true, 0, DASH_TIME_UNSET)
+    assert_range([missing, empty], 20, true, 0, 20)
+    assert_range([empty, bounded], 20, true, 0, 0)
+    assert_range([bounded, empty], 20, true, 0, 0)
+    assert_range([unbounded], 20, false, 9, std.i64.MAX)
+    assert_range([missing_text, unbounded, bounded], 20, true, 9, -2)
+    assert_range([bounded], 20, true, 0, -2)
+    assert_range([missing_text, bounded], 20, true, 0, 20)
+    assert_range([range_track(.Text, .Empty, true), unbounded], 20, false, 9, std.i64.MAX)
+}
+
+test "DASH period range checked end and segment numbers" {
+    let .Some(last) = DashIndex.fixed(1000000, 0, std.i64.MAX, 1, 1, .Some(std.i64.MAX)) else {
+        assert false
+        return
+    }
+    assert_range([range_index(.Video, .Some(last), false)], 1, false, 0, 1)
+    let .Some(overflow) = DashIndex.timeline(1000000, 0, 7, [
+        DashTimelineEntry { start_ticks: std.i64.MAX, duration_ticks: 1 },
+    ]) else { assert false; return }
+    assert DashIndexSummary.from_index(overflow, true).is_none()
+}
