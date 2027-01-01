@@ -1,0 +1,115 @@
+namespace sidx
+
+@derive(Copy)
+pub struct AacOutputFormat {
+    pub audio_object_type: u8,
+    pub sample_rate_hz: u32,
+    pub channels: u32,
+    pub pcm_encoding: u32,
+    pub encoder_delay_frames: u32,
+    pub encoder_padding_frames: u32,
+}
+
+@derive(Copy, Eq)
+pub enum AacOutputError { UnsupportedFormat, UnsupportedFrameCount, InvalidTimestamp, Overflow }
+
+@derive(Copy, Eq)
+pub struct AacSinkAcceptance {
+    pub pts_us: i64,
+    pub start_us: i64,
+    pub trimmed_frames: i64,
+    pub written_frames: i64,
+    pub buffer_written_frames: i64,
+}
+
+@derive(Copy, Eq)
+pub enum AacOutputEvent { DecodeOnly, Accepted(AacSinkAcceptance) }
+
+priv const AAC_OUTPUT_FRAMES: i64 = 1024
+priv const AAC_OUTPUT_HZ: i64 = 48000
+priv const AAC_OUTPUT_US_PER_SECOND: i64 = 1000000
+priv const AAC_OUTPUT_MAX_PTS: i64 = std.i64.MAX / 4
+priv const AAC_OUTPUT_MAX_SUBMITTED_FRAMES: i64 = std.i64.MAX / AAC_OUTPUT_US_PER_SECOND
+priv const AAC_OUTPUT_MAX_DECODE_ONLY: u64 = 64
+priv const AAC_OUTPUT_DISCONTINUITY_US: i64 = 200000
+
+pub struct AacOutput {
+    priv decode_only_pts: Vec<i64>,
+    priv pending_start_trim: i64,
+    priv trimmed_frames: i64,
+    priv written_frames: i64,
+    priv start_us: Option<i64>,
+    priv needs_sync: bool,
+}
+
+pub fn AacOutput.new(format: AacOutputFormat) -> Result<AacOutput, AacOutputError> {
+    if format.audio_object_type != 2 || format.sample_rate_hz != AAC_OUTPUT_HZ.to_u32() ||
+        format.channels != 2 || format.pcm_encoding != 2 ||
+        format.encoder_delay_frames != AAC_OUTPUT_FRAMES.to_u32() ||
+        format.encoder_padding_frames != 0 {
+        return .Err(.UnsupportedFormat)
+    }
+    .Ok(AacOutput {
+        decode_only_pts: Vec.new(), pending_start_trim: format.encoder_delay_frames.to_i64(),
+        trimmed_frames: 0, written_frames: 0, start_us: .None, needs_sync: false,
+    })
+}
+
+pub fn AacOutput.queue_input(mut output: AacOutput, pts_us: i64, decode_only: bool) -> bool {
+    if pts_us < -AAC_OUTPUT_MAX_PTS || pts_us > AAC_OUTPUT_MAX_PTS { return false }
+    if decode_only {
+        if output.decode_only_pts.len() >= AAC_OUTPUT_MAX_DECODE_ONLY { return false }
+        output.decode_only_pts.push(pts_us)
+    }
+    true
+}
+
+pub fn AacOutput.flush_for_seek(mut output: AacOutput) {
+    output.decode_only_pts.clear()
+    if output.start_us.is_some() { output.pending_start_trim = 0 }
+    output.trimmed_frames = 0
+    output.written_frames = 0
+    output.start_us = .None
+    output.needs_sync = false
+}
+
+pub fn AacOutput.receive(
+    mut output: AacOutput, pts_us: i64, frames: i64,
+) -> Result<AacOutputEvent, AacOutputError> {
+    if frames != AAC_OUTPUT_FRAMES { return .Err(.UnsupportedFrameCount) }
+    if pts_us < -AAC_OUTPUT_MAX_PTS || pts_us > AAC_OUTPUT_MAX_PTS {
+        return .Err(.InvalidTimestamp)
+    }
+    for i in 0..output.decode_only_pts.len() {
+        if output.decode_only_pts[i] == pts_us {
+            let _ = output.decode_only_pts.remove_copy(i) ?? pts_us
+            output.needs_sync = output.start_us.is_some()
+            return .Ok(.DecodeOnly)
+        }
+    }
+    if output.written_frames + output.trimmed_frames > AAC_OUTPUT_MAX_SUBMITTED_FRAMES - frames {
+        return .Err(.Overflow)
+    }
+
+    let start_us = std.num.max(0, pts_us)
+    if output.start_us is .Some(previous_start) {
+        let elapsed_us = output.written_frames * AAC_OUTPUT_US_PER_SECOND / AAC_OUTPUT_HZ
+        let delta_us = pts_us - (previous_start + elapsed_us)
+        start_us = previous_start
+        if output.needs_sync || delta_us < -AAC_OUTPUT_DISCONTINUITY_US ||
+            delta_us > AAC_OUTPUT_DISCONTINUITY_US {
+            start_us = pts_us - elapsed_us
+        }
+    }
+    output.start_us = .Some(start_us)
+    output.needs_sync = false
+    let trimmed = std.num.min(output.pending_start_trim, frames)
+    let written = frames - trimmed
+    output.pending_start_trim -= trimmed
+    output.trimmed_frames += trimmed
+    output.written_frames += written
+    .Ok(.Accepted(AacSinkAcceptance {
+        pts_us, start_us, trimmed_frames: output.trimmed_frames,
+        written_frames: output.written_frames, buffer_written_frames: written,
+    }))
+}

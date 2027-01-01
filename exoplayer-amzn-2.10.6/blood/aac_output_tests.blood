@@ -1,0 +1,122 @@
+namespace sidx
+
+priv fn aac_fixture_format() -> AacOutputFormat {
+    AacOutputFormat {
+        audio_object_type: 2, sample_rate_hz: 48000, channels: 2, pcm_encoding: 2,
+        encoder_delay_frames: 1024, encoder_padding_frames: 0,
+    }
+}
+
+priv fn aac_fixture_pts(packet: i64) -> i64 { packet * 1024 * 1000000 / 48000 }
+
+test "AAC output accepts the priming buffer at its unshifted PTS" {
+    let .Ok(output) = AacOutput.new(aac_fixture_format()) else { assert false; return }
+    for index in 0..5 {
+        let packet = index.to_i64()
+        let pts = aac_fixture_pts(packet)
+        assert output.queue_input(pts, false)
+        let .Ok(.Accepted(accepted)) = output.receive(pts, 1024) else { assert false; return }
+        assert accepted.pts_us == pts
+        assert accepted.start_us == 0
+        assert accepted.trimmed_frames == 1024
+        assert accepted.written_frames == packet * 1024
+        assert accepted.buffer_written_frames == (if packet == 0 { 0 } else { 1024 })
+    }
+}
+
+test "AAC output seek drops preroll and starts a new sink timeline without trimming" {
+    let .Ok(output) = AacOutput.new(aac_fixture_format()) else { assert false; return }
+    assert output.queue_input(0, false)
+    assert output.receive(0, 1024).is_ok()
+    assert output.queue_input(aac_fixture_pts(1407), true)
+    output.flush_for_seek()
+    let preroll = aac_fixture_pts(1406)
+    assert output.queue_input(preroll, true)
+    assert output.receive(preroll, 1024) is .Ok(.DecodeOnly)
+    for index in 1407..1411 {
+        let packet = index.to_i64()
+        let pts = aac_fixture_pts(packet)
+        assert output.queue_input(pts, false)
+        let .Ok(.Accepted(accepted)) = output.receive(pts, 1024) else { assert false; return }
+        assert accepted.pts_us == pts
+        assert accepted.start_us == aac_fixture_pts(1407)
+        assert accepted.trimmed_frames == 0
+        assert accepted.written_frames == (packet - 1406) * 1024
+    }
+}
+
+test "AAC output keeps priming after flush before sink input and after fresh configuration" {
+    let .Ok(output) = AacOutput.new(aac_fixture_format()) else { assert false; return }
+    let .Ok(fresh) = AacOutput.new(aac_fixture_format()) else { assert false; return }
+    let pts = aac_fixture_pts(1407)
+    assert output.queue_input(pts - 1, true)
+    assert output.receive(pts - 1, 1024) is .Ok(.DecodeOnly)
+    output.flush_for_seek()
+    assert output.queue_input(pts, false)
+    assert fresh.queue_input(pts, false)
+    let .Ok(.Accepted(flushed)) = output.receive(pts, 1024) else { assert false; return }
+    let .Ok(.Accepted(configured)) = fresh.receive(pts, 1024) else { assert false; return }
+    assert flushed == configured
+    assert configured.start_us == pts
+    assert configured.trimmed_frames == 1024
+    assert configured.written_frames == 0
+}
+
+test "AAC output matches decode-only PTS exactly and consumes one matching entry" {
+    let .Ok(output) = AacOutput.new(aac_fixture_format()) else { assert false; return }
+    assert output.queue_input(0, false)
+    assert output.receive(0, 1024).is_ok()
+    let skip = aac_fixture_pts(1)
+    assert output.queue_input(skip, true)
+    assert output.queue_input(skip, true)
+    assert output.queue_input(skip + 1, false)
+    let .Ok(.Accepted(nearby)) = output.receive(skip + 1, 1024) else { assert false; return }
+    assert nearby.pts_us == skip + 1
+    assert nearby.start_us == 0
+    assert output.receive(skip, 1024) is .Ok(.DecodeOnly)
+    assert output.receive(skip, 1024) is .Ok(.DecodeOnly)
+    assert output.queue_input(skip, false)
+    let .Ok(.Accepted(accepted)) = output.receive(skip, 1024) else { assert false; return }
+    assert accepted.pts_us == skip
+    assert accepted.start_us == 0
+    assert accepted.written_frames == 2048
+}
+
+test "AAC output resynchronizes after a skip or a timestamp discontinuity over 200 ms" {
+    let .Ok(output) = AacOutput.new(aac_fixture_format()) else { assert false; return }
+    assert output.queue_input(0, false)
+    assert output.receive(0, 1024).is_ok()
+    let skip = aac_fixture_pts(1)
+    assert output.queue_input(skip, true)
+    assert output.receive(skip, 1024) is .Ok(.DecodeOnly)
+    let after_skip = aac_fixture_pts(2)
+    assert output.queue_input(after_skip, false)
+    let .Ok(.Accepted(resynced)) = output.receive(after_skip, 1024) else { assert false; return }
+    assert resynced.start_us == after_skip
+    let threshold = after_skip + aac_fixture_pts(1) + 200000
+    assert output.queue_input(threshold, false)
+    let .Ok(.Accepted(in_sync)) = output.receive(threshold, 1024) else { assert false; return }
+    assert in_sync.start_us == after_skip
+    let past_threshold = after_skip + aac_fixture_pts(2) + 200001
+    assert output.queue_input(past_threshold, false)
+    let .Ok(.Accepted(jump)) = output.receive(past_threshold, 1024) else { assert false; return }
+    assert jump.start_us == after_skip + 200001
+}
+
+test "AAC output bounds format, timestamps, buffer size and pending decode-only entries" {
+    let format = aac_fixture_format()
+    format.encoder_padding_frames = 1
+    assert AacOutput.new(format) is .Err(.UnsupportedFormat)
+    let .Ok(output) = AacOutput.new(aac_fixture_format()) else { assert false; return }
+    assert !output.queue_input(std.i64.MAX, true)
+    assert output.receive(std.i64.MIN, 1024) is .Err(.InvalidTimestamp)
+    for _ in 0..64 { assert output.queue_input(0, true) }
+    assert !output.queue_input(0, true)
+    assert output.receive(0, 1023) is .Err(.UnsupportedFrameCount)
+    assert !output.queue_input(0, true)
+    assert output.receive(0, 1024) is .Ok(.DecodeOnly)
+    assert output.queue_input(0, true)
+    output.flush_for_seek()
+    let .Ok(.Accepted(accepted)) = output.receive(0, 1024) else { assert false; return }
+    assert accepted.trimmed_frames == 1024
+}
