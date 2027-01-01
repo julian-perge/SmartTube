@@ -82,6 +82,14 @@ Build the [API 28 player](../tools/player/fire/) in a temporary workspace with t
 3. Build the [standalone ARM64 player](../tools/player/) and compare the installed players on the same silent H.264 clip. Keep an instrumented original separate from the unmodified package. Capture the measured duration, key consumption, requested seek, playback position and subsequent frames. Removing the diagnostic and its CI step leaves SmartTube's links and player untouched.
 4. Run `blood test` in [common/blood](../common/blood/) to check the first playback decision. The package has no production callers. Removing it and its workflow step leaves the original handler intact.
 
+## Home row selection
+
+`common/blood/browse_rows.blood` builds presentation and focus rows from the same ordered Home groups. The caller supplies nonnegative group positions, visibility, eligibility, duplicate keys and display values. In Home group zero, `VideoGroup.isWatchedSuggestion` removes videos when the service reports exactly 10 percent or more than 95 percent watched. Later groups retain them. The first eligible copy keeps its original source position and artwork.
+
+When service progress is -1, the caller can supply a separate display percentage from local playback state. A card with 96 percent restored locally stays visible in group zero. The caller owns the state lookup and duration calculation.
+
+A null group title falls back to the section title. An empty result uses the localized Suggestions label. The projection defers rows whose first eight retained cards are all Shorts, or whose entire shorter list consists of Shorts. It rejects ambiguous handles. Service classification, group merging, measured binding and Android navigation remain separate.
+
 ## Video card overlays
 
 [Video card overlays](../common/blood/card_overlay.blood) returns ordered progress, badge and preview commands for each bind. Positive progress below one percent appears as one percent. Hiding progress or a badge leaves its previous value in the recycled view.
@@ -93,6 +101,16 @@ New content takes precedence over live and Shorts labels. Upcoming videos also u
 Compare the first two fully visible cards in the settled left-to-right Browse row on AFTSSS. The reference screen is 1920 by 1080 at 320 dpi. Measure the title, content and clip heights before zoom. The model uses fixed heights of 92, 72 and 41 pixels from the earlier AFTKA measurements. On AFTSSS, compare the resulting rectangles with the hierarchy for each focus state. The model rejects other measurements and columns.
 
 `GridFragmentHelper` distributes the spare row width across the cards. `BaseCardView` pivots the focus zoom about the main image. Use the compiled Leanback small zoom fraction when rounding each edge. Substituting a literal 1.10 moves the title top by one pixel. Check the image, clip strip, information field and both text rectangles in the focused and unfocused states. Leave text measurement, artwork, transitions and other layouts with the original renderer.
+
+## Fire TV intent delivery
+
+The [probe](../tools/intent/AndroidManifest.xml) uses the same `singleInstance` launch mode as Splash. The Blood controller recognizes a fixed set of inputs. It dispatches a new action once at creation. Resume and restoration only report what Android supplied. The native host reads the intent on the main looper and records process and activity generations separately. It sends unhandled input back to Android.
+
+Build `tools/intent` with the pinned compiler as a release cdylib for `wasm32-unknown-unknown` with SIMD disabled. Validate the module and run `wasm2c -n probe` to generate `probe.c` and `probe.h`. Link the generated C with `activity.c`, the two WABT runtime sources and Android, log and math libraries for ARMv7 API 28. Use hidden visibility and `WASM_RT_USE_MMAP=0`. Package `lib/armeabi-v7a/libintentprobe.so` with the manifest, align and sign the isolated test APK. Check that it contains no DEX or permissions.
+
+On a clean test installation, start `local.blood.intent28/android.app.NativeActivity` explicitly with action `local.blood.intent28.A`. Send action B with the same prefix while the activity is open, then after Home. Compare the Intent28 log by process, activity and sequence. A and B have classes 2 and 3. Decision bit 8 means dispatch, 4 means observation, 16 means rejection and 32 requests finish. Check Back reaches phase 9.
+
+For a fresh creation on each launch, set the boolean extra `local.blood.intent28.FINISH` to true. Compare A then B after destruction with A then B in immediate succession. Require one dispatch per request in order. On AFTSSS, separate creations succeeded. With rapid launches the same activity received a second request but its resume snapshot still showed A. The original Splash handles this case in `onNewIntent`. Keep that entry point.
 
 ## Fire TV Browse probe
 
@@ -117,6 +135,14 @@ Left and Right move one card within a row. Up and Down from the first card requi
 Run `tv replay-fire-metrics DIR` with separate API 28 captures named `launch.log`, `mem.log` and `gfx.log`. Use the complete output from `am start -W` for the F-Droid Splash activity and `dumpsys meminfo` and `dumpsys gfxinfo` for the F-Droid package. The final activity must be Browse. Keep each run in its own directory.
 
 Read the launch times separately. The API 28 launch record omits the process ID and launch state. Match the memory and graphics process IDs and check both memory totals against the summary. Compare runs only when the inputs and sampling schedule match.
+
+## Fire TV card replay
+
+Capture both sides on AFTSSS. Follow the [focus replay](#fire-tv-focus-replay) sequence and filenames with the original F-Droid debug app. Keep the older AFTKA captures separate. Put the five new references and six [probe hierarchies](../tools/browse/README.md) in one directory. Name the probe files initial.xml, right.xml, left.xml, down.xml, return.xml and up.xml. Use return.xml for the first capture after Home and reopen.
+
+Run `tv replay-fire-cards DIR`. Expect `rectangles=72`. The checker compares six rectangles per card across two columns and six states. It uses the focused row in the original and the horizontal position in the probe. Down and Return must both show Live on the left and progress on the right. The other states require New on the right and progress on the left. A stale row can have identical bounds.
+
+Keep captures private. This check does not compare text content, progress percentage, rendered pixels or key events. Removing the command, card checks and tests and restoring focus.blood leaves the device apps unchanged.
 
 ## Fire TV focus replay
 
@@ -255,7 +281,9 @@ The snapshot owns its key, the loaded record and the current speed settings. Its
 
 `common/blood/intent_route.blood` selects an offline result for ordinary search and watch links, shared text and default navigation. Splash uses the data URI before the text extra. Searchable uses a supplied suggestion video ID. A missing selection finishes that entry without navigation. Watch links can carry a time offset and playback flags.
 
-The caller still handles deferred cases such as channel and playlist links. A route result does not launch a view. Android must deliver the intent first. Check a new activity, a new activity in a running process and a second launch into an existing activity separately.
+Supply the return-to-launcher preference for TV launches and suggestions. A suggestion needs a path segment before its cached video ID can be used. The router decodes the selected parameter and ignores bad escapes in unrelated tracking values.
+
+The caller still handles channel and playlist links, malformed escapes in the selected query and overflowing playback offsets. A route result does not launch a view. Android must deliver the intent first. Check a new activity, a new activity in a running process and a second launch into an existing activity separately.
 
 ## Search sections
 
@@ -358,6 +386,16 @@ Pass the original eligible groups to [find_video_match](../common/blood/video_ma
 The manager can restore the previous winner at a group boundary. Flattening groups can therefore change the selected codec. Supply the device exclusion explicitly. When enabled, it skips narrow and square AV1 tracks before considering a fallback or an exact match.
 
 Keep a missing left codec error separate from an empty selection. Android still builds the groups, checks the device, applies overrides and starts playback. Removing both video_match files leaves the pair comparisons available.
+
+## PCM playback position
+
+Create a [PcmPosition](../exoplayer-amzn-2.10.6/blood/pcm_position.blood) for the first API 28 linear PCM track at normal speed. Supply the sample rate, buffer size in frames and whether the platform can report latency. Pass the sampling and position clocks separately. The head readings are already in microseconds. The fallback can use a different observation.
+
+Set `latency_failed` only when the platform call throws. The tracker keeps its previous latency and disables further calls. When the same tracker attaches to a new track, use `replace_track`. This resets the measured latency and position history while preserving the polling schedule and whether the method remains available.
+
+Pass an outer `.None` for a missing timestamp observation and `.Some(.None)` when the track returned no timestamp. The selector uses a ten-sample offset window when timestamps are unavailable. It reports rejected timestamps and excessive latency to the caller. A failed read leaves the state unchanged.
+
+The player still handles head wrap, stalls, draining, written-frame limits and the final media clock. Removing the selector and its tests leaves the original player unchanged.
 
 ## Audio timestamp polling
 

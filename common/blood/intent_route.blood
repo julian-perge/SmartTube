@@ -25,6 +25,7 @@ pub struct IntentFlags {
     pub restart: bool = false
     pub atv: bool = false
     pub add_to_queue: bool = false
+    pub return_to_launcher: bool = false
 }
 
 @derive(std.Eq)
@@ -39,9 +40,11 @@ pub enum IntentRoute {
 pub fn route_intent(entry: IntentEntry, action: IntentAction, data: Option<str>,
     extra_text: Option<str>, nav: IntentNavigation, flags: IntentFlags) -> IntentRoute {
     if entry == .Searchable {
-        if data.is_none() { return .FinishWithoutNavigation }
+        let .Some(uri) = data else { return .FinishWithoutNavigation }
+        if raw_last_segment(uri).is_empty() { return .FinishWithoutNavigation }
         let .Some(id) = nav.suggestion_video_id else { return .FinishWithoutNavigation }
-        return route_link("https://www.youtube.com/watch?v=$id", nav, IntentFlags { atv: true })
+        let suggestion_flags = IntentFlags { atv: true, return_to_launcher: flags.return_to_launcher }
+        return route_link("https://www.youtube.com/watch?v=$id", nav, suggestion_flags)
     }
     let source = if data.is_some() { data } else { extra_text }
     let .Some(link) = source else { return default_intent(nav, false) }
@@ -81,29 +84,29 @@ priv fn link_route(link: str, nav: IntentNavigation, flags: IntentFlags) -> Inte
         if consecutive == 3 { path_enabled = true }
     }
     let path = if path_enabled { raw_path } else { "" }
-    let last = last_segment(link)?
-    let query = read_intent_query(link)?
+    let last = ""
+    std.enc.push_percent_decode(mut last, raw_last_segment(link))?
+    let query = read_intent_query(link)
     for key in ["search_query", "query", "q"] {
-        if intent_param(query, path, key) is .Some(text) {
+        if intent_param(query, path, key)? is .Some(text) {
             return .Search(text, link.contains("method=play"))
         }
     }
     for key in ["channel", "c", "user", "list"] {
-        if intent_param(query, path, key).is_some() { return .Unsupported }
+        if intent_param(query, path, key)?.is_some() { return .Unsupported }
     }
     if last.starts_with("@") { return .Unsupported }
-    let id = if intent_param(query, path, "v") is .Some(explicit) {
+    let id = if intent_param(query, path, "v")? is .Some(explicit) {
         explicit
-    } else if intent_param(query, path, "video_ids") is .Some(ids) {
+    } else if intent_param(query, path, "video_ids")? is .Some(ids) {
         before(ids, ",")
     } else {
         last
     }
-    if !std.text.is_ascii(id) { return .Unsupported }
-    if id.len() != 11 { return default_intent(nav, unprocessed(link)) }
+    if utf16_length(id) != 11 { return default_intent(nav, unprocessed(link)) }
     if flags.add_to_queue && nav.playback_has_video { return .Unsupported }
-    let offset = intent_time(intent_param(query, path, "t") ?? "")?
-    let player_only = !flags.atv && !flags.restart && !nav.top_visible
+    let offset = intent_time(intent_param(query, path, "t")? ?? "")?
+    let player_only = if flags.atv { flags.return_to_launcher } else { !flags.restart && !nav.top_visible }
     .Watch(id, offset, flags.finish_on_ended, flags.incognito, player_only)
 }
 
@@ -112,24 +115,35 @@ priv fn before(text: str, separator: str) -> str {
     text[0..end].clone()
 }
 
-priv fn last_segment(link: str) -> str fails { std.Malformed } {
+priv fn raw_last_segment(link: str) -> str {
     let path = before(before(link, "#"), "?")
-    let tail = try std.text.split_once(path, "://")
-    let path = if tail is .Ok(parts) {
-        let start = parts.after.find("/") ?? parts.after.len()
-        parts.after[start..parts.after.len()].clone()
-    } else { path.clone() }
+    let colon = path.find(":") ?? path.len()
+    let slash = path.find("/") ?? path.len()
+    let start = if colon < slash { colon + 1 } else { 0 }
+    let tail = path[start..path.len()]
+    if start != 0 && !tail.starts_with("/") { return "" }
+    let path = if tail.starts_with("//") {
+        let authority = tail[2..tail.len()]
+        let end = authority.find("/") ?? authority.len()
+        authority[end..authority.len()].clone()
+    } else { tail.clone() }
     let last = ""
     for segment in std.text.split_views(path, "/") {
         if !segment.is_empty() { last = segment.to_owned() }
     }
-    let decoded = ""
-    std.enc.push_percent_decode(mut decoded, last)?
-    decoded
+    last
 }
 
-priv fn read_intent_query(link: str) -> Map<str, Option<str>> fails { std.Malformed } {
-    let params = Map.new<str, Option<str>>()
+priv fn utf16_length(text: str) -> u64 {
+    let units: u64 = 0
+    for char in text.chars() {
+        let point: u32 = char
+        units += if point > 65535 { 2 } else { 1 }
+    }
+    units
+}
+
+priv fn read_intent_query(link: str) -> str {
     let valid = for at in 1..link.len() {
         if link.byte(at) == '=' && at + 1 < link.len() {
             let left = link.byte(at - 1)
@@ -139,41 +153,31 @@ priv fn read_intent_query(link: str) -> Map<str, Option<str>> fails { std.Malfor
             }
         }
     } else { false }
-    if !valid { return params }
+    if !valid { return "" }
     let raw = link.clone()
     if link.starts_with("http://") || link.starts_with("https://") || link.starts_with("youtube://") {
-        let units: u64 = 0
-        for char in link.chars() {
-            let point: u32 = char
-            units += if point > 65535 { 2 } else { 1 }
-        }
-        if units <= 100 {
+        if utf16_length(link) <= 100 {
             raw = raw.replace(" ", "+").replace("|", "%7C").replace("\\", "/").replace("#", "")
         } else if raw.contains(" ") || raw.contains("|") || raw.contains("\\") {
-            fail std.Malformed { at: 0 }
+            return ""
         }
-        raw = std.url.parse(raw)?.query ?? ""
+        let .Ok(uri) = try std.url.parse(raw) else { return "" }
+        raw = uri.query ?? ""
     }
-    let separated = raw.replace(";", "&")
-    for field in std.text.split_views(separated, "&") {
-        let at = field.find("=") ?? field.len()
-        let name = ""
-        std.enc.push_percent_decode_form(mut name, field[0..at])?
-        if !params.contains(name) {
-            let value: Option<str> = .None
-            if at < field.len() {
-                let decoded = ""
-                std.enc.push_percent_decode_form(mut decoded, field[at + 1..field.len()])?
-                value = .Some(decoded)
-            }
-            params.insert(name, value)
-        }
-    }
-    params
+    raw.replace(";", "&")
 }
 
-priv fn intent_param(query: Map<str, Option<str>>, path: str, key: str) -> Option<str> {
-    if query.lookup(key) is .Some(.Some(value)) { return .Some(value) }
+priv fn intent_param(query: str, path: str, key: str) -> Option<str> fails { std.Malformed } {
+    for field in std.text.split_views(query, "&") {
+        let at = field.find("=") ?? field.len()
+        let name = ""
+        if (try std.enc.push_percent_decode_form(mut name, field[0..at])).is_err() { continue }
+        if name == key {
+            if at == field.len() { break }
+            let bytes = std.enc.percent_decode_form_bytes(field[at + 1..field.len()])?
+            return .Some(bytes.into_str_lossy())
+        }
+    }
     let marker = "/$key/"
     let .Ok(at) = try path.find(marker) else { return .None }
     let tail = path[at + marker.len()..path.len()].clone()
@@ -184,7 +188,6 @@ priv fn intent_time(time: str) -> i64 fails { std.Malformed } {
     let at: u64 = 0
     let total: i64 = 0
     let found = false
-    if !std.text.is_ascii(time) { fail std.Malformed { at: 0 } }
     while at < time.len() {
         if !std.text.is_ascii_digit(time.byte(at)) {
             at += 1

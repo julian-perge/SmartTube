@@ -1,0 +1,63 @@
+namespace intentprobe
+
+priv fn matches_byte(fixture: str, index: u64, value: u32) -> bool {
+    if index == fixture.len() { return value == 0 }
+    index < fixture.len() && fixture.byte(index).to_u32() == value
+}
+
+@export("intent_byte")
+pub fn intent_byte(field: u32, candidates: u32, index: u32, value: u32) -> u32 {
+    match_byte(field, candidates, index, value)
+}
+
+priv fn match_byte(field: u32, candidates: u32, index: u32, value: u32) -> u32 {
+    let i = index.to_u64()
+    let matching: u32 = match field {
+        0 => {
+            let main: u32 = if matches_byte("android.intent.action.MAIN", i, value) { 1 } else { 0 }
+            let view_action: u32 = if matches_byte("android.intent.action.VIEW", i, value) { 2 } else { 0 }
+            let send: u32 = if matches_byte("android.intent.action.SEND", i, value) { 4 } else { 0 }
+            let local_a: u32 = if matches_byte("local.blood.intent28.A", i, value) { 8 } else { 0 }
+            let local_b: u32 = if matches_byte("local.blood.intent28.B", i, value) { 16 } else { 0 }
+            main | view_action | send | local_a | local_b
+        },
+        1 | 3 => {
+            let a: u32 = if matches_byte("https://youtu.be/AAAAAAAAAAA", i, value) { 1 } else { 0 }
+            let b: u32 = if matches_byte("https://youtu.be/BBBBBBBBBBB", i, value) { 2 } else { 0 }
+            a | b
+        },
+        2 => if matches_byte("text/plain", i, value) { 1 } else { 0 },
+        _ => 0,
+    }
+    candidates & matching
+}
+
+@export("intent_end")
+pub fn intent_end(error: u32, presence: u32, action: u32, data: u32, mime: u32, extra: u32) -> u32 {
+    if error != 0 { return error }
+    if presence & 1 == 0 { return 13 }
+    if action == 8 || action == 16 {
+        if presence != 1 { return 18 }
+        return if action == 8 { 2 } else { 3 }
+    }
+    if action == 1 {
+        return if presence == 1 { 1 } else { 18 }
+    }
+    if action != 2 && action != 4 { return 14 }
+    if (action == 4 || presence & 4 != 0) && mime != 1 { return 17 }
+    if presence & 2 != 0 {
+        return if data == 1 || data == 2 { data + 1 } else { 16 }
+    }
+    if presence & 8 == 0 { return 15 }
+    if extra == 1 || extra == 2 { extra + 3 } else { 16 }
+}
+
+@export("intent_step")
+pub fn intent_step(state: u32, event: u32, classification: u32) -> u32 {
+    let seen = state | 2
+    if classification < 1 || classification > 5 { return seen | 16 }
+    if event != 1 || state & 2 != 0 { return seen | 4 }
+    let dispatch: u32 = if classification == 1 { 0 } else { 8 }
+    let finish: u32 = if state & 1 != 0 { 32 } else { 0 }
+    seen | dispatch | finish
+}

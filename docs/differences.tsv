@@ -1,4 +1,5 @@
 scenario	variant	abi	api	reference	observed	reason	evidence
+Rapid consecutive launches on AFTSSS	Intent probe	armeabi-v7a	28	Splash processes a new intent through onNewIntent	A then B produced one dispatch for A	The public NativeActivity resume snapshot still held the first action	plan.md#fire-tv-intent-delivery
 First picture with static audio on AFTSSS	Combined diagnostic	armeabi-v7a	28	Dispatch at most 16666667 ns late	The first dispatch checks missed the limit with delays of 24166294 and 26643731 ns	Cause unresolved	STATUS.md
 Distinct subtitle codec strings containing non-ASCII text	Original selector and offline matcher	host	JDK 11	Java shortens the codec names	UnsupportedSubtitleCodec	The offline matcher defers unequal non-ASCII codec strings	plan.md#subtitle-group-selection
 Subtitle labels outside the shared casing range	Original subtitle selector and offline comparison	host	JDK 11	Java lowercases the labels	UnsupportedSubtitleCasing	The shared helper covers a limited set of characters	plan.md#subtitle-track-comparison

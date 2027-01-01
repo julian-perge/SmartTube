@@ -96,3 +96,51 @@ test "intent route flags and deferred input" {
     assert received_link("https://youtube.com/results?q=%ZZ") == .Unsupported
     assert received_link("https://youtube.com/watch?v=AbCdEf12345&t=9223372036854775807") == .Unsupported
 }
+
+test "intent route ignores unused query fields" {
+    assert received_link("https://youtu.be/AbCdEf12345?feature=%ZZ") ==
+        .Watch("AbCdEf12345", -1, false, false, true)
+    assert received_link("https://www.youtube.com/results?%ZZ=ignored&q=first&q=%ZZ") ==
+        .Search("first", false)
+}
+
+test "intent route decodes selected form values" {
+    assert received_link("https://www.youtube.com/results?q=hello%FFworld") ==
+        .Search("hello�world", false)
+    assert received_link("https://www.youtube.com/watch?v=é1234567890") ==
+        .Watch("é1234567890", -1, false, false, true)
+    assert received_link("https://www.youtube.com/watch?v=😀123456789") ==
+        .Watch("😀123456789", -1, false, false, true)
+    assert received_link("https://www.youtube.com/watch?v=é") == .Default(.Browse, true)
+    assert received_link("https://www.youtube.com/watch?v=AbCdEf12345&t=%E2%98%831m30s") ==
+        .Watch("AbCdEf12345", 90000, false, false, true)
+}
+
+test "intent route falls back when a long URI cannot be repaired" {
+    let base = "https://www.youtube.com/results?q="
+    let long = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    assert received_link("$base$long red fox") == .Default(.Browse, true)
+    assert received_link("${base}😀${long[0..60]} fox") ==
+        .Search("😀${long[0..60]} fox", false)
+    assert received_link("${base}😀${long[0..61]} fox") == .Default(.Browse, true)
+}
+
+test "intent route uses the launcher preference for ATV playback" {
+    let cold = IntentNavigation {}
+    let flags = IntentFlags { atv: true, return_to_launcher: true }
+    let watch: Option<str> = .Some("https://www.youtube.com/watch?v=AbCdEf12345")
+    assert route_intent(.Splash, .View, watch, .None, cold, flags) ==
+        .Watch("AbCdEf12345", -1, false, false, true)
+    let cached = IntentNavigation { suggestion_video_id: .Some("AbCdEf12345") }
+    let preference = IntentFlags { return_to_launcher: true }
+    assert route_intent(.Searchable, .Search, .Some("content://suggestions/1"), .None, cached, preference) ==
+        .Watch("AbCdEf12345", -1, false, false, true)
+}
+
+test "intent route requires a last path segment for suggestions" {
+    let cached = IntentNavigation { suggestion_video_id: .Some("AbCdEf12345") }
+    for uri in ["content://suggestions", "content://suggestions///?id=1#fragment", "content:1"] {
+        assert route_intent(.Searchable, .Search, .Some(uri.clone()), .None, cached, IntentFlags {}) ==
+            .FinishWithoutNavigation
+    }
+}
