@@ -1,0 +1,128 @@
+namespace tv
+
+priv fn fixture_bounds(column: str, focused: bool, role: u64) -> str {
+    if role == 0 {
+        if column == "0" { return if focused { FIRST } else { "[100,300][501,720]" } }
+        return if focused { SECOND } else { "[543,300][944,720]" }
+    }
+    let left = (if column == "0" { 110u64 } else { 550u64 }) + role
+    let top = (if focused { 310u64 } else { 320u64 }) + 10 * role
+    "[$left,$top][${left + 120},${top + 15}]"
+}
+
+priv fn fixture_node(pkg: str, id: str, widget: str, attrs: str, children: str) -> str {
+    let class_name = if widget == "View" { "android.view.View" } else { "android.widget.$widget" }
+    "<node package='$pkg' resource-id='$pkg:id/$id' class='$class_name' focused='false' $attrs>$children</node>"
+}
+
+priv fn fixture_card(column: str, focused: bool, diagnostic: bool, lower: bool) -> str {
+    let pkg = if diagnostic { DIAGNOSTIC } else { APP }
+    let box: Vec<str> = []
+    for role in 0..6 { box.push("bounds='${fixture_bounds(column, focused, role)}'") }
+    let clip = fixture_node(pkg, "clip_info", if diagnostic { "View" } else { "LinearLayout" }, box[2], "")
+    let title = fixture_node(pkg, "title_text", "TextView", box[4], "")
+    let content = fixture_node(pkg, "content_text", "TextView", box[5], "")
+    let info = fixture_node(pkg, "info_field", if diagnostic { "LinearLayout" } else { "RelativeLayout" }, box[3], "$title$content")
+    if diagnostic {
+        let label = if lower { "Live" } else { "New" }
+        let overlay = if (column == "0") == lower { fixture_node(pkg, "badge", "TextView", "text='$label'", "") }
+            else { fixture_node(pkg, "progress", "View", "", "") }
+        let image = fixture_node(pkg, "main_image", "FrameLayout", box[1], "$clip$overlay")
+        return fixture_node(pkg, "card", "LinearLayout", "index='0' ${box[0]}", "$image$info")
+    }
+    let image = fixture_node(pkg, "main_image", "ImageView", box[1], "")
+    let wrapper = fixture_node(pkg, "main_image_wrapper", "RelativeLayout", "", "$image$clip")
+    "<node class='android.widget.FrameLayout' package='$pkg' focused='$focused' focusable='true' index='$column' ${box[0]}>$wrapper$info</node>"
+}
+
+priv fn reference_fixture(row: str, column: str, bounds: str, cards: str) -> str {
+    let placeholder = dump(column, bounds).replace("<hierarchy>", "").replace("</hierarchy>", "")
+    fire_dump(row, column, bounds).replace(placeholder, cards)
+}
+
+priv const FIXTURE_CARD_PARENT: str = "<node class='android.widget.FrameLayout' package='$DIAGNOSTIC' resource-id='' bounds='[0,0][1920,1080]' focused='false'>"
+
+priv fn diagnostic_fixture(column: str, lower: bool) -> str {
+    let left = fixture_card("0", column == "0", true, lower)
+    let right = fixture_card("1", column == "1", true, lower)
+    "<hierarchy>$FIXTURE_CARD_PARENT$right$left</node></hierarchy>UI hierchary dumped to: /dev/tty\r\n"
+}
+
+test "Fire card diagnostic requires the captured immediate parent" {
+    let xml = capture_body(diagnostic_fixture("0", false))
+    assert diagnostic_cards(xml, false)?.len() == 2
+    for (bad, expected) in [
+        (xml.replace(FIXTURE_CARD_PARENT, "").replace("</node></hierarchy>", "</hierarchy>"), "missing diagnostic card parent"),
+        (xml.replace("package='$DIAGNOSTIC' resource-id=''", "package='$APP' resource-id=''"), "wrong diagnostic card parent package"),
+        (xml.replace(FIXTURE_CARD_PARENT, FIXTURE_CARD_PARENT.replace("FrameLayout", "TextView")), "wrong diagnostic card parent class"),
+        (xml.replace("resource-id=''", "resource-id='$DIAGNOSTIC:id/container'"), "wrong diagnostic card parent resource ID"),
+        (xml.replace("[0,0][1920,1080]", "[0,0][1920,1079]"), "wrong diagnostic card parent bounds"),
+    ] {
+        let reason = try {
+            let _ = diagnostic_cards(bad, false)?
+            "accepted invalid parent"
+        } catch { Invalid { reason } => reason }
+        assert reason == expected
+    }
+}
+
+test "Fire card CLI compares all 72 rectangles and requires all eleven captures" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.push_arg("replay-fire-cards")
+        assert main() == 2
+        std.sys.Env.Test.push_arg("trial")
+        std.sys.Fs.create_dir("trial")?
+        for step in 0..FIRE_STEPS.len() {
+            let (name, row, column, bounds) = FIRE_STEPS[step]
+            let left = fixture_card("0", column == "0", false, false)
+            let right = fixture_card("1", column == "1", false, false)
+            assert main() == 1
+            std.sys.write_text("trial/$name", reference_fixture(row, column, bounds, "$left$right"))?
+            assert main() == 1
+            std.sys.write_text("trial/${CARD_CAPTURES[step]}", diagnostic_fixture(column, row == "1"))?
+        }
+        assert main() == 1
+        std.sys.write_text("trial/return.xml", diagnostic_fixture("0", true))?
+        assert replay_fire_focus("trial")? == "(0,0) (0,1) (0,0) (1,0) (0,0)"
+        assert main() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "rectangles=72\n"
+        let down = diagnostic_fixture("0", true)
+        std.sys.write_text("trial/return.xml", down.replace(FIRST, "[92,281][533,743]"))?
+        assert main() == 1
+        std.sys.write_text("trial/return.xml", diagnostic_fixture("0", false))?
+        assert main() == 1
+        std.sys.write_text("trial/return.xml", down)?
+        std.sys.write_text("trial/down.xml", diagnostic_fixture("0", false))?
+        assert main() == 1
+    }
+}
+
+test "Fire card diagnostic rejects malformed geometry, structure and overlay state" {
+    let xml = capture_body(diagnostic_fixture("0", false))
+    assert diagnostic_cards(xml, false)?.len() == 2
+    for bad in [
+        xml.replace("android.view.View", "android.widget.View"),
+        xml.replace(FIRST, "[92,281][92,742]"), xml.replace(FIRST, "[543,281][550,742]"),
+        xml.replace(":id/card", ":id/other"), xml.replace(":id/title_text", ":id/content_text"),
+        xml.replace("focused='false'", "focused='true'"), xml.replace("text='New'", "text='Live'"),
+    ] {
+        assert (try diagnostic_cards(bad, false)).is_err()
+    }
+}
+
+test "Fire card reference resolves roles only within the exact focused row and card" {
+    let left = fixture_card("0", true, false, false)
+    let right = fixture_card("1", false, false, false)
+    let row = "<node resource-id='$APP:id/row_content' focused='false'>$right</node>"
+    let valid = capture_body(reference_fixture("0", "0", FIRST, "$left$right"))
+    let decoy = valid.replace("$left$right</node>", "$left</node>$row")
+    for bad in [
+        decoy, valid.replace("index='1' bounds='[543", "index='0' bounds='[543"),
+        valid.replace(":id/clip_info'", ":id/main_image'"),
+        valid.replace(":id/content_text'", ":id/clip_info'"),
+        valid.replace("$APP:id/title_text", "$DIAGNOSTIC:id/title_text"),
+    ] {
+        check_focus_tree(bad, "0", FIRST, .Some("0"))?
+        assert (try original_cards(bad, FocusTarget { index: "0", bounds: FIRST, row: .Some("0") })).is_err()
+    }
+}
