@@ -1,0 +1,175 @@
+namespace number_seek
+
+priv const TEST_NO_AUDIO: u64 = 10
+priv const TEST_INITIAL_AUDIO: u64 = 20
+priv const TEST_CURRENT_AUDIO: u64 = 30
+
+priv struct SoundOffRecorder {
+    present: bool
+    lookups: u64
+    reads: u64
+    current: Option<u64>
+    next_read: Option<Option<u64>>
+    cached: Option<u64>
+    saved: Option<u64>
+    volume: f32
+    calls: str
+}
+
+priv fn sound_off_recorder() -> SoundOffRecorder {
+    SoundOffRecorder {
+        present: true, lookups: 0, reads: 0, current: .Some(TEST_CURRENT_AUDIO),
+        next_read: .None, cached: .Some(TEST_INITIAL_AUDIO), saved: .Some(TEST_INITIAL_AUDIO),
+        volume: 1.0, calls: ""
+    }
+}
+
+impl SoundOffHost for SoundOffRecorder {
+    fn get_player(mut host: Self) -> Option<u64> {
+        host.lookups += 1
+        let id = host.lookups
+        host.calls.push(" player:$id")
+        if host.present { .Some(id) } else { .None }
+    }
+
+    fn get_player_data(mut host: Self) -> Option<u64> {
+        host.calls.push(" data")
+        .Some(99)
+    }
+
+    fn get_audio_format(mut host: Self, player: u64) -> Option<u64> {
+        host.calls.push(" audio:$player")
+        host.reads += 1
+        if host.reads == 2 { host.next_read ?? host.current } else { host.current }
+    }
+
+    fn cache_audio_format(mut host: Self, format: Option<u64>) {
+        host.cached = format
+    }
+
+    fn cached_audio_format(host: Self) -> Option<u64> { host.cached }
+
+    fn set_player_format(mut host: Self, player: u64, format: Option<u64>) {
+        let id = format ?? 0
+        let cached = host.cached ?? 0
+        host.calls.push(" set:$player/$id/$cached")
+        host.current = format
+    }
+
+    fn set_saved_format(mut host: Self, data: u64, format: Option<u64>) {
+        let id = format ?? 0
+        host.calls.push(" save:$data/$id")
+        if format.is_some() { host.saved = format }
+    }
+
+    fn is_default_audio_format(mut host: Self, format: u64) -> bool {
+        host.calls.push(" default:$format")
+        format == TEST_NO_AUDIO || format == 40
+    }
+
+    fn get_player_volume(mut host: Self, data: u64) -> f32 {
+        host.calls.push(" volume:$data")
+        host.volume
+    }
+
+    fn set_sound_off_button(mut host: Self, player: u64, state: i32) {
+        host.calls.push(" button:$player/$state")
+    }
+}
+
+test "sound off leaves cache and calls alone with no player" {
+    let host = sound_off_recorder()
+    host.present = false
+    apply_sound_off(mut host, 0, TEST_NO_AUDIO)?
+    apply_sound_off(mut host, 1, TEST_NO_AUDIO)?
+    apply_sound_off_button_state(mut host)?
+    assert host.calls == " player:1 player:2 player:3"
+    assert host.cached == .Some(TEST_INITIAL_AUDIO)
+}
+
+test "sound off saves and restores the exact format identity in call order" {
+    let host = sound_off_recorder()
+    apply_sound_off(mut host, 0, TEST_NO_AUDIO)?
+    assert host.calls == " player:1 player:2 audio:2 player:3 set:3/10/30 data save:99/10 player:4 button:4/1"
+    assert host.cached == .Some(TEST_CURRENT_AUDIO)
+    host.calls = ""
+    apply_sound_off(mut host, 1, TEST_NO_AUDIO)?
+    assert host.calls == " player:5 player:6 set:6/30/30 data save:99/30 player:7 button:7/0"
+    assert host.saved == .Some(TEST_CURRENT_AUDIO)
+}
+
+test "sound off repeats mute and replaces the cached format even with NO_AUDIO" {
+    let host = sound_off_recorder()
+    apply_sound_off(mut host, 0, TEST_NO_AUDIO)?
+    host.calls = ""
+    apply_sound_off(mut host, 0, TEST_NO_AUDIO)?
+    assert host.calls == " player:5 player:6 audio:6 player:7 set:7/10/10 data save:99/10 player:8 button:8/1"
+    assert host.cached == .Some(TEST_NO_AUDIO)
+    apply_sound_off(mut host, 1, TEST_NO_AUDIO)?
+    assert host.current == .Some(TEST_NO_AUDIO)
+}
+
+test "sound off forwards a null cache to both setters and leaves persistence to the caller" {
+    let host = sound_off_recorder()
+    host.current = .None
+    apply_sound_off(mut host, 0, TEST_NO_AUDIO)?
+    assert host.cached.is_none()
+    host.calls = ""
+    apply_sound_off(mut host, 1, TEST_NO_AUDIO)?
+    assert host.calls == " player:5 player:6 set:6/0/0 data save:99/0 player:7 button:7/0"
+    assert host.saved == .Some(TEST_NO_AUDIO)
+}
+
+test "sound off restores the supplied initial format for any nonzero state" {
+    for state in [1i32, -1, 2, std.i32.MIN, std.i32.MAX] {
+        let host = sound_off_recorder()
+        apply_sound_off(mut host, state, TEST_NO_AUDIO)?
+        assert host.calls == " player:1 player:2 set:2/20/20 data save:99/20 player:3 button:3/0"
+    }
+}
+
+test "sound off refresh guards null audio and uses the second read for default detection" {
+    let host = sound_off_recorder()
+    host.current = .None
+    host.volume = 0.0
+    apply_sound_off_button_state(mut host)?
+    assert host.calls == " player:1 player:2 audio:2"
+
+    host.calls = ""
+    host.reads = 0
+    host.current = .Some(TEST_CURRENT_AUDIO)
+    host.next_read = .Some(.Some(40))
+    host.volume = std.f32.NAN
+    apply_sound_off_button_state(mut host)?
+    assert host.calls == " player:3 player:4 audio:4 player:5 player:6 audio:6 default:40 button:5/1"
+}
+
+test "sound off refresh accepts both signed zeros and rejects every nonzero or unordered volume" {
+    let prefix = " player:1 player:2 audio:2 player:3 player:4 audio:4 default:30 data volume:99"
+    for bits in [0x00000000u32, 0x80000000u32] {
+        let host = sound_off_recorder()
+        host.volume = std.f32.from_bits(bits)
+        apply_sound_off_button_state(mut host)?
+        assert host.calls == "$prefix button:3/1"
+    }
+    for bits in [0x00000001u32, 0x80000001u32, 0x7f800000u32, 0xff800000u32,
+        0x7fc00000u32, 0xffc00001u32, 0x3f800000u32, 0xbf000000u32] {
+        let host = sound_off_recorder()
+        host.volume = std.f32.from_bits(bits)
+        apply_sound_off_button_state(mut host)?
+        assert host.calls == "$prefix button:3/0"
+    }
+}
+
+test "sound off refresh stops if the second format disappears" {
+    let host = sound_off_recorder()
+    host.next_read = .Some(.None)
+    let failed = try {
+        apply_sound_off_button_state(mut host)?
+        false
+    } catch {
+        MissingSoundOffReceiver { .. } => true
+    }
+    assert failed
+    assert host.calls == " player:1 player:2 audio:2 player:3 player:4 audio:4"
+}
