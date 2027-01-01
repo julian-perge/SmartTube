@@ -238,6 +238,14 @@ An empty timeline or a zero-length fixed period without a last number has no seg
 
 Keep the original code for XML, live updates, unbounded indexes and unsupported arithmetic. The fixed constructor rejects a last start beyond the period. The timeline uses the offset supplied for the current snapshot. It does not track a separate representation offset across updates. Removing the DASH index leaves the MP4 reader available.
 
+## DASH default position
+
+Pass the manifest's dynamic flag, window duration, raw default, first period offset and projection to [adjusted_window_default_start](../exoplayer-amzn-2.10.6/blood/dash_window.blood). All times are signed microseconds. Supply periods in order with the first video index for each period when available.
+
+Static manifests keep their default. A positive projection beyond a dynamic window returns Unset. A projection exactly at the end still snaps to a video segment. In a four-second overlap the original returned a position three seconds before the start. Keep that negative position.
+
+Unsupported means the input or arithmetic needs the original player. The offline function takes supplied window bounds and finite indexes. Android still loads the manifest, measures time and refreshes the live stream. Removing the two dash_window files leaves the segment indexes available.
+
 ## MP4 segment index
 
 Run `blood test` in [exoplayer-amzn-2.10.6/blood](../exoplayer-amzn-2.10.6/blood/). The original player still handles playback. The reader and its CI step can be removed independently.

@@ -1,0 +1,93 @@
+namespace sidx
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn project_dash_window(projection_us: i64, periods: [DashWindowPeriod]) -> DashWindowDefault {
+    adjusted_window_default_start(true, 42_000_000, 12_000_000, 5_000_000, projection_us, periods)
+}
+
+test "DASH window projection at the exact edge and one microsecond beyond" {
+    let video_index = DashIndex.timeline(1, 0, 1, [
+        DashTimelineEntry { start_ticks: 5, duration_ticks: 9 },
+        DashTimelineEntry { start_ticks: 14, duration_ticks: 10 },
+        DashTimelineEntry { start_ticks: 24, duration_ticks: 10 },
+        DashTimelineEntry { start_ticks: 34, duration_ticks: 10 },
+        DashTimelineEntry { start_ticks: 44, duration_ticks: 4 },
+    ])
+    assert video_index.is_some()
+    let periods = [DashWindowPeriod { duration_us: 48_000_000, video_index }]
+    assert project_dash_window(-1, periods) == .Position(9_000_000)
+    assert project_dash_window(0, periods) == .Position(9_000_000)
+    assert project_dash_window(30_000_000, periods) == .Position(39_000_000)
+    assert project_dash_window(30_000_001, periods) == .Unset
+}
+
+test "DASH static windows bypass projection and index selection" {
+    assert adjusted_window_default_start(false, 0, -7, std.i64.MAX, 1, []) == .Position(-7)
+    assert adjusted_window_default_start(false, 0, std.i64.MIN + 1, 0, 0, [])
+        == .Position(std.i64.MIN + 1)
+}
+
+test "DASH window snaps to a signed position before the window start" {
+    let video_index = DashIndex.fixed(1, 0, 1, 12_000_000, 6, .None)
+    assert video_index.is_some()
+    let periods = [DashWindowPeriod { duration_us: 12_000_000, video_index }]
+    assert adjusted_window_default_start(true, 4_000_000, 0, 3_000_000, 0, periods)
+        == .Position(-3_000_000)
+}
+
+test "DASH window snaps supplied live defaults for either delay" {
+    let periods = [DashWindowPeriod {
+        duration_us: 48_000_000, video_index: DashIndex.fixed(1, 0, 1, 48_000_000, 6, .None),
+    }]
+    assert adjusted_window_default_start(true, 42_000_000, 12_000_000, 3_000_000, 0, periods)
+        == .Position(9_000_000)
+    assert adjusted_window_default_start(true, 42_000_000, 35_000_000, 3_000_000, 0, periods)
+        == .Position(33_000_000)
+}
+
+test "DASH window uses timeline starts with their presentation offset already applied" {
+    let video_index = DashIndex.timeline(1, 5, 1, [
+        DashTimelineEntry { start_ticks: 0, duration_ticks: 4 },
+        DashTimelineEntry { start_ticks: 4, duration_ticks: 4 },
+    ])
+    let periods = [DashWindowPeriod { duration_us: 8_000_000, video_index }]
+    assert adjusted_window_default_start(true, 8_000_000, -4_000_000, 0, 0, periods)
+        == .Position(-5_000_000)
+}
+
+test "DASH window advances through periods at exact boundaries" {
+    let periods = [
+        DashWindowPeriod { duration_us: 20_000_000, video_index: DashIndex.fixed(1, 0, 4, 20_000_000, 7, .None) },
+        DashWindowPeriod { duration_us: 10_000_000, video_index: DashIndex.fixed(1, 0, 8, 10_000_000, 6, .None) },
+        DashWindowPeriod { duration_us: 10_000_000, video_index: DashIndex.fixed(1, 0, 10, 10_000_000, 4, .None) },
+    ]
+    assert adjusted_window_default_start(true, 38_000_000, 0, 2_000_000, 17_999_999, periods)
+        == .Position(12_000_000)
+    assert adjusted_window_default_start(true, 38_000_000, 0, 2_000_000, 18_000_000, periods)
+        == .Position(18_000_000)
+    assert adjusted_window_default_start(true, 38_000_000, 0, 2_000_000, 34_000_000, periods)
+        == .Position(32_000_000)
+}
+
+test "DASH window keeps the projected position without video segments" {
+    let empty_index = DashIndex.timeline(1, 0, 1, [])
+    assert empty_index.is_some()
+    let periods = [
+        DashWindowPeriod { duration_us: 10, video_index: .None },
+        DashWindowPeriod { duration_us: 10, video_index: empty_index },
+    ]
+    assert adjusted_window_default_start(true, 20, 5, 0, 2, periods) == .Position(7)
+    assert adjusted_window_default_start(true, 20, 5, 0, 7, periods) == .Position(12)
+    assert adjusted_window_default_start(true, 20, 21, 0, 0, periods) == .Position(21)
+}
+
+test "DASH window distinguishes unsupported inputs from an unset projection" {
+    let periods = [DashWindowPeriod { duration_us: 20, video_index: .None }]
+    assert adjusted_window_default_start(true, 20, 19, 0, 2, periods) == .Unset
+    assert adjusted_window_default_start(true, 20, 0, 0, 0, []) == .Unsupported
+    assert adjusted_window_default_start(true, std.i64.MAX, std.i64.MAX, 0, 1, periods) == .Unsupported
+    assert adjusted_window_default_start(true, 20, 1, std.i64.MAX, 0, periods) == .Unsupported
+    let invalid_periods = [DashWindowPeriod { duration_us: -1, video_index: .None },
+        DashWindowPeriod { duration_us: 20, video_index: .None }]
+    assert adjusted_window_default_start(true, 20, 0, 0, 0, invalid_periods) == .Unsupported
+}

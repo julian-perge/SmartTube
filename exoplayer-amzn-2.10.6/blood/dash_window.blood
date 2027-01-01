@@ -1,0 +1,43 @@
+namespace sidx
+
+pub struct DashWindowPeriod {
+    pub duration_us: i64
+    pub video_index: Option<DashIndex>
+}
+
+@derive(Copy, std.Eq)
+pub enum DashWindowDefault {
+    Position(i64),
+    Unset,
+    Unsupported,
+}
+
+pub fn adjusted_window_default_start(
+    dynamic: bool, duration_us: i64, default_us: i64, offset_in_first_period_us: i64,
+    projection_us: i64, periods: [DashWindowPeriod],
+) -> DashWindowDefault {
+    if !dynamic { return .Position(default_us) }
+    let projected_us = default_us
+    if projection_us > 0 {
+        projected_us = default_us.checked_add(projection_us) ?? return .Unsupported
+        if projected_us > duration_us { return .Unset }
+    }
+    if periods.len == 0 { return .Unsupported }
+    let in_period_us = offset_in_first_period_us.checked_add(projected_us) ?? return .Unsupported
+    let selected: u64 = 0
+    while selected + 1 < periods.len {
+        let period_duration_us = periods[selected].duration_us
+        if period_duration_us < 0 { return .Unsupported }
+        if in_period_us < period_duration_us { break }
+        in_period_us -= period_duration_us
+        selected += 1
+    }
+    if periods[selected].video_index is .Some(index) {
+        if index.len() > 0 {
+            let .Some(segment) = index.segment(index.lookup(in_period_us)) else { return .Unsupported }
+            let start_us = projected_us.checked_add(segment.start_us) ?? return .Unsupported
+            return .Position(start_us.checked_sub(in_period_us) ?? return .Unsupported)
+        }
+    }
+    .Position(projected_us)
+}
