@@ -82,6 +82,12 @@ Build the [API 28 player](../tools/player/fire/) in a temporary workspace with t
 3. Build the [standalone ARM64 player](../tools/player/) and compare the installed players on the same silent H.264 clip. Keep an instrumented original separate from the unmodified package. Capture the measured duration, key consumption, requested seek, playback position and subsequent frames. Removing the diagnostic and its CI step leaves SmartTube's links and player untouched.
 4. Run `blood test` in [common/blood](../common/blood/) to check the first playback decision. The package has no production callers. Removing it and its workflow step leaves the original handler intact.
 
+## Video card overlays
+
+[Video card overlays](../common/blood/card_overlay.blood) returns ordered progress, badge and preview commands for each bind. Positive progress below one percent appears as one percent. Hiding progress or a badge leaves its previous value in the recycled view.
+
+New content takes precedence over live and Shorts labels. Upcoming videos also use the highlighted badge color. The host supplies localized strings, resolved colors and the video for preview.
+
 ## Browse card bounds
 
 Compare the first two fully visible cards in the settled left-to-right Browse row on AFTSSS. The reference screen is 1920 by 1080 at 320 dpi. Measure the title, content and clip heights before zoom. The model uses fixed heights of 92, 72 and 41 pixels from the earlier AFTKA measurements. On AFTSSS, compare the resulting rectangles with the hierarchy for each focus state. The model rejects other measurements and columns.
@@ -93,6 +99,12 @@ Compare the first two fully visible cards in the settled left-to-right Browse ro
 Use [move_browse_focus](../common/blood/browse_focus.blood) for ordered, loaded rows of focusable cards in a left-to-right layout. Supply the current row and column with stable row and card IDs. If either ID has changed, refresh the selection before moving.
 
 Left and Right move one card within a row. Up and Down from the first card require confirmation that the destination row takes focus at its first card. Let the original UI handle edges, unloaded rows, other vertical moves and header transitions.
+
+## Fire TV metrics
+
+Run `tv replay-fire-metrics DIR` with separate API 28 captures named `launch.log`, `mem.log` and `gfx.log`. Use the complete output from `am start -W` for the F-Droid Splash activity and `dumpsys meminfo` and `dumpsys gfxinfo` for the F-Droid package. The final activity must be Browse. Keep each run in its own directory.
+
+Read the launch times separately. The API 28 launch record omits the process ID and launch state. Match the memory and graphics process IDs and check both memory totals against the summary. Compare runs only when the inputs and sampling schedule match.
 
 ## Fire TV focus replay
 
@@ -159,6 +171,12 @@ Run `tv replay-fire-seek DIR` from a native build of `tools/tv`. Keep the logs p
 
 Both players must consume 3 and request 30,000 ms. Check the callback, original position and frame advance, all 50 suppressed outputs and the first submitted frame at 30 seconds. The two key-up records must stay together. They can occur before, during or after preroll, before the first visible submission. Reject a dispatch more than 20,000,000 ns early or 16,666,667 ns late. The logs cannot establish which frame the original displayed first or when the panel showed either picture.
 
+## Playback end
+
+[Playback end](../common/blood/play_end.blood) returns ordered commands for the caller to execute. Resolve the mode when playback ends. If a dialog defers the action, read the current mode, position and player state again when the dialog closes. A seek back before the end cancels the deferred action.
+
+A queued item can override Close or Pause. On the Fire TV Stick, One seeks to zero. Stopping seeks to the duration, pauses playback and shows suggestions in that order.
+
 ## Repeat mode
 
 [Repeat mode](../common/blood/repeat_mode.blood) advances from the button state. The caller saves the new mode before updating the button. Close and unrecognized button states cycle to All. A missing player suppresses the update.
@@ -186,6 +204,12 @@ Only `Forward` continues dispatch. Keep the original event and replace its key c
 For `SpeedUp` or `SpeedDown`, pass the current playback speed and both list settings to [step_speed](../common/blood/speed.blood). [PlayerKeyTranslator](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/misc/PlayerKeyTranslator.java#L165) prefers the long list if both options are on. It uses the short list if both are off. An exact match moves one step and stops at the ends. An unlisted value takes one step from 1.0, even when the current value is only one float away from a listed speed.
 
 [PlayerUIController.handleNumKeys](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/PlayerUIController.java#L767) reads duration twice. The first read must be positive. The second supplies the seek value. Key 3 on a 16,777,219 ms duration requests 5,033,166 ms after single-precision rounding. The controller sets the position, notifies the state controller and shows the time. The [Blood handler](../common/blood/lib.blood) returns whether it consumed the key separately from the signed position. Use `handle_with` for callbacks that need platform services.
+
+## Saved playback mode
+
+[Saved playback mode](../common/blood/playback_pref.blood) reads field 51 from the selected player record. Missing, empty, malformed and out-of-range values restore All. Keep unrecognized integers for the runtime controller. A button click can still advance from an unknown state to All.
+
+Select the digit policy for the comparison. The JDK 11 regular expression accepts ASCII digits. The API 28 model also converts decimal digits in the basic multilingual plane. Supplementary digits fail the integer conversion. Verify the Android behavior separately before switching storage.
 
 ## Speed settings
 

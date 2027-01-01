@@ -1,0 +1,43 @@
+namespace number_seek
+
+@derive(Copy)
+pub enum PlaybackDigits { Jdk11, AndroidApi28 }
+
+priv const API28_BMP_DECIMAL_ZEROES: [u32; 36] = [
+    0x0660, 0x06F0, 0x07C0, 0x0966, 0x09E6, 0x0A66, 0x0AE6, 0x0B66, 0x0BE6,
+    0x0C66, 0x0CE6, 0x0D66, 0x0DE6, 0x0E50, 0x0ED0, 0x0F20, 0x1040, 0x1090,
+    0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90, 0x1B50, 0x1BB0, 0x1C40,
+    0x1C50, 0xA620, 0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0, 0xFF10
+]
+
+priv fn api28_ascii_digit(code: u32) -> Option<u8> {
+    if code >= 0x30 && code <= 0x39 { return .Some(code.to_u8()) }
+    for zero in API28_BMP_DECIMAL_ZEROES {
+        if code >= zero && code < zero + 10 { return .Some((code - zero + 0x30).to_u8()) }
+    }
+    .None
+}
+
+priv fn api28_decimal(token: str) -> Option<i64> {
+    let ascii = std.bytes.Bytes.new()
+    let start: u64 = if token.starts_with("+") || token.starts_with("-") { 1 } else { 0 }
+    if start == 1 { ascii.push_byte(token.byte(0)) }
+    for code in token[start..token.len()].chars() {
+        let .Some(digit) = api28_ascii_digit(code) else { return .None }
+        ascii.push_byte(digit)
+    }
+    (try std.num.parse_i64_bytes(ascii.view_of())).ok()
+}
+
+pub fn restore_playback_mode(selected: Option<PlayerRecord>, digits: PlaybackDigits) -> i32 {
+    let .Some(record) = selected else { return PLAYBACK_MODE_ALL }
+    let .Some(token) = record.field(51) else { return PLAYBACK_MODE_ALL }
+    let parsed = if digits is .AndroidApi28 && !std.text.is_ascii(token) {
+        api28_decimal(token)
+    } else {
+        (try std.num.parse_i64(token)).ok()
+    }
+    let .Some(value) = parsed else { return PLAYBACK_MODE_ALL }
+    if value < std.i32.MIN.to_i64() || value > std.i32.MAX.to_i64() { return PLAYBACK_MODE_ALL }
+    value.to_i32()
+}
