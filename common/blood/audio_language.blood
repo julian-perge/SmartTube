@@ -1,0 +1,120 @@
+namespace number_seek
+
+pub enum AudioLanguageSlot { Hole, MissingFormat, Language(Option<str>) }
+
+@derive(Copy)
+pub enum AudioLanguageRenderer { Audio, Other }
+
+@derive(Eq)
+pub struct AudioLanguageGroup {
+    pub group_index: u64
+    pub track_indices: Vec<u64>
+}
+
+pub enum AudioLanguageSelection {
+    Original
+    Selected(Vec<AudioLanguageGroup>)
+    Unsupported
+}
+
+@derive(Copy)
+priv struct UnsupportedLanguageCasing {}
+
+priv fn first_above_mark(text: str, start: u64) -> Option<(u64, std.text.Char)> {
+    let at = start
+    while at < text.len() {
+        let next = std.text.decode_char(text, at)
+        let class = std.text.combining_class(next.c)
+        if class == 0 { break }
+        if class == 230 { return .Some((at, next.c)) }
+        at += next.len
+    }
+    .None
+}
+
+priv fn normalize_audio_language(text: str, locale_language: str) -> str fails { UnsupportedLanguageCasing } {
+    let turkic = locale_language == "tr" || locale_language == "az"
+    let lithuanian = locale_language == "lt"
+    if std.text.is_ascii(text) {
+        return std.text.ascii_lower_str(if turkic { text.replace("I", "ı") } else { text.clone() })
+    }
+
+    let normalized = ""
+    let skip_dot: Option<u64> = .None
+    for (at, c) in text.char_indices() {
+        let scalar: u32 = c
+        if scalar == 0x03A3 || !(scalar <= 0x017F || (scalar >= 0x0300 && scalar <= 0x036F) ||
+            (scalar >= 0x0386 && scalar <= 0x03CE) || (scalar >= 0x0400 && scalar <= 0x045F)) {
+            fail UnsupportedLanguageCasing {}
+        }
+        if skip_dot is .Some(dot) && dot == at { continue }
+        if scalar == 0x0049 && turkic {
+            if first_above_mark(text, at + 1) is .Some((mark_at, mark)) && mark == 0x0307 {
+                skip_dot = .Some(mark_at)
+                normalized.push("i")
+            } else {
+                normalized.push("ı")
+            }
+        } else if scalar == 0x0130 {
+            normalized.push(if turkic { "i" } else { "i̇" })
+        } else if lithuanian && (scalar == 0x00CC || scalar == 0x00CD || scalar == 0x0128) {
+            normalized.push(if scalar == 0x00CC { "i̇̀" } else if scalar == 0x00CD { "i̇́" } else { "i̇̃" })
+        } else {
+            let lower = std.text.lower_char(c)
+            if lower == 0x0451 {
+                normalized.push("е")
+            } else {
+                std.text.push_char(mut normalized, lower)
+            }
+            if lithuanian && (scalar == 0x0049 || scalar == 0x004A || scalar == 0x012E) &&
+                first_above_mark(text, at + if scalar < 0x80 { 1u64 } else { 2u64 }).is_some() {
+                normalized.push("̇")
+            }
+        }
+    }
+    normalized
+}
+
+priv fn select_audio_language(groups: [Option<Vec<AudioLanguageSlot>>], wanted: str, locale_language: str)
+    -> AudioLanguageSelection fails { UnsupportedLanguageCasing } {
+    let prefix = ""
+    let matches: Vec<AudioLanguageGroup> = []
+    let originals: Vec<AudioLanguageGroup> = []
+    for group_index in 0..groups.len() {
+        let .Some(group) = groups[group_index] else { continue }
+        let matching_indices: Vec<u64> = []
+        let original_indices: Vec<u64> = []
+        for track_index in 0..group.len() {
+            let .Language(.Some(language)) = group[track_index] else { continue }
+            if prefix.is_empty() && !wanted.is_empty() {
+                prefix = normalize_audio_language(wanted, locale_language)?
+            }
+            let name = normalize_audio_language(language, locale_language)?
+            if !prefix.is_empty() && name.starts_with(prefix) {
+                matching_indices.push(track_index)
+            } else if name.contains("original") {
+                original_indices.push(track_index)
+            }
+        }
+        if !matching_indices.is_empty() {
+            matches.push(AudioLanguageGroup { group_index, track_indices: move matching_indices })
+        }
+        if !original_indices.is_empty() {
+            originals.push(AudioLanguageGroup { group_index, track_indices: move original_indices })
+        }
+    }
+    if !matches.is_empty() { return .Selected(move matches) }
+    if !originals.is_empty() { return .Selected(move originals) }
+    .Original
+}
+
+pub fn filter_audio_language(groups: [Option<Vec<AudioLanguageSlot>>], origin_language: Option<str>,
+    saved: bool, renderer: AudioLanguageRenderer, preference: Option<str>, locale_language: str)
+    -> AudioLanguageSelection {
+    if renderer is .Other || groups.len() <= 2 { return .Original }
+    let language = if saved { preference ?? "" } else { origin_language ?? "" }
+    let wanted = if saved && language == "in" { "id" } else { language }
+    select_audio_language(groups, wanted, locale_language) catch {
+        UnsupportedLanguageCasing {} => .Unsupported
+    }
+}
