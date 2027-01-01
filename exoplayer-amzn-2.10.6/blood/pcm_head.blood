@@ -1,0 +1,112 @@
+namespace sidx
+
+@derive(Copy, Eq)
+pub enum PcmPlayState {
+    Stopped
+    Paused
+    Playing
+}
+
+@derive(Copy)
+pub struct PcmHeadSample {
+    pub state: PcmPlayState
+    pub raw: u32
+    pub now_ms: i64
+}
+
+@derive(Copy, Eq)
+pub enum PcmInputResult {
+    Handled
+    Retry
+    FlushAndRelease
+}
+
+@derive(Copy)
+priv struct PcmStop {
+    priv head_frames: i64
+    priv timestamp_us: i64
+    priv written_frames: i64
+}
+
+pub struct PcmHead {
+    priv last_raw: i64
+    priv wrap_count: i64
+    priv zero_since_ms: Option<i64>
+    priv had_pending: bool
+    priv stop: Option<PcmStop>
+}
+
+pub fn PcmHead.new() -> PcmHead {
+    PcmHead { last_raw: 0, wrap_count: 0, zero_since_ms: .None, had_pending: false, stop: .None }
+}
+
+pub fn PcmHead.reset(mut head: PcmHead) {
+    head.last_raw = 0
+    head.wrap_count = 0
+    head.zero_since_ms = .None
+    head.had_pending = false
+    head.stop = .None
+}
+
+pub fn PcmHead.position(mut head: PcmHead, sample: PcmHeadSample) -> i64 {
+    if head.stop is .Some(stop) {
+        let elapsed_us = sample.now_ms.wrapping_mul(1000).wrapping_sub(stop.timestamp_us)
+        let frames = elapsed_us.wrapping_mul(48000) / 1000000
+        return std.num.min(stop.written_frames, stop.head_frames.wrapping_add(frames))
+    }
+    if sample.state == .Stopped { return 0 }
+
+    let raw = sample.raw.to_i64()
+    if sample.state == .Playing && raw == 0 && head.last_raw > 0 {
+        if head.zero_since_ms.is_none() {
+            head.zero_since_ms = .Some(sample.now_ms)
+        }
+        return head.last_raw
+    }
+    head.zero_since_ms = .None
+    if head.last_raw > raw && head.last_raw > 0x7fffffff && head.last_raw - raw >= 0x7fffffff {
+        head.wrap_count = head.wrap_count.wrapping_add(1)
+    }
+    head.last_raw = raw
+    raw.wrapping_add(head.wrap_count << 32)
+}
+
+pub fn PcmHead.has_pending_data(mut head: PcmHead, sample: PcmHeadSample, written_frames: i64) -> bool {
+    written_frames > head.position(sample)
+}
+
+pub fn PcmHead.update_underrun(mut head: PcmHead, sample: PcmHeadSample, written_frames: i64) -> bool {
+    let had_pending = head.had_pending
+    head.had_pending = head.has_pending_data(sample, written_frames)
+    had_pending && !head.had_pending && sample.state != .Stopped
+}
+
+pub fn PcmHead.is_stalled(head: PcmHead, now_ms: i64, written_frames: i64) -> bool {
+    let .Some(since_ms) = head.zero_since_ms else { return false }
+    written_frames > 0 && now_ms.wrapping_sub(since_ms) >= 200
+}
+
+pub fn PcmHead.after_input_attempt(head: PcmHead, complete: bool, now_ms: i64, written_frames: i64) -> PcmInputResult {
+    if complete { return .Handled }
+    if head.is_stalled(now_ms, written_frames) { return .FlushAndRelease }
+    .Retry
+}
+
+pub fn PcmHead.stop_after_drain(mut head: PcmHead, sample: PcmHeadSample, stop_ms: i64, written_frames: i64) -> bool {
+    if head.stop.is_some() { return false }
+    let frames = head.position(sample)
+    head.stop = .Some(PcmStop {
+        head_frames: frames
+        timestamp_us: stop_ms.wrapping_mul(1000)
+        written_frames: written_frames
+    })
+    true
+}
+
+pub fn PcmHead.should_pause_track(head: PcmHead) -> bool {
+    head.stop.is_none()
+}
+
+pub fn PcmHead.is_ended(mut head: PcmHead, initialized: bool, sample: PcmHeadSample, written_frames: i64) -> bool {
+    !initialized || (head.stop.is_some() && !head.has_pending_data(sample, written_frames))
+}

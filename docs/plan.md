@@ -353,6 +353,12 @@ The manager can restore the previous winner at a group boundary. Flattening grou
 
 Keep a missing left codec error separate from an empty selection. Android still builds the groups, checks the device, applies overrides and starts playback. Removing both video_match files leaves the pair comparisons available.
 
+## PCM playback head
+
+For API 28 stereo PCM at 48 kHz, pass each raw 32-bit playback head reading, play state and elapsed time in milliseconds to `PcmHead`. A zero while playing after a positive reading starts the stall timer. An incomplete write reaches the flush boundary at 200 ms if the sink has written frames. The sink owns the flush and release.
+
+After the final drain, estimate advancement from elapsed time and stop at the number of frames written. Reset the tracker when attaching a replacement track. The original sink still reads the hardware and handles callbacks.
+
 ## Audio timestamp polling
 
 Create one [TimestampPoller](../exoplayer-amzn-2.10.6/blood/timestamp_poll.blood) for each API 28 audio track. Call `poll_due` with monotonic microseconds and the Dolby passthrough flag before a hardware read. When due, pass the same time and flag to `poll` with the raw 32-bit frame position and timestamp in nanoseconds. Supply `.None` for an unsuccessful read. A reset during polling needs a fresh clock reading.

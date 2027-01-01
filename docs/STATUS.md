@@ -78,6 +78,7 @@ Combined audio and video remain open. One run reached the full audio playback he
 | [DASH format selection](plan.md#dash-format-selection) | The offline selector orders one video or audio set at a time. The original parser still builds manifests and the player still selects tracks. |
 | [DASH seek ranges](plan.md#dash-seek-ranges) | Blood combines the first representation indexes for one period. The original player still supplies manifest updates and live timing. |
 | [Finite DASH indexes](plan.md#finite-dash-indexes) | Blood matched 59 lookups and 27 start and duration pairs for fixed templates and expanded timelines. The comparison excludes XML parsing and live updates. |
+| [PCM playback head](plan.md#pcm-playback-head) | The offline tracker handles wrap, stalls, pending data and drain. AudioTrack calls and buffer disposal remain in the original sink. |
 | [Audio timestamp polling](plan.md#audio-timestamp-polling) | The offline poller tracks sample availability, frame wrap and startup. Hardware sampling and playback position selection remain in the original player. |
 | [Fire TV AAC timestamps](plan.md#fire-tv-aac-timestamps) | The offline mapping selected the 3,360,000 frames after the 30-second seek and a shorter window of 720,384 frames. It assumes the observed priming behavior. |
 | [Decoded audio frames](plan.md#decoded-audio-frames) | The [offline helper](plan.md#decoded-audio-frames) selected 3,360,000 contiguous frames after a 30-second seek in silent AAC. The device decoder and audio clock still need separate checks. |

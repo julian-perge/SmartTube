@@ -1,0 +1,90 @@
+namespace sidx
+
+priv fn pcm_sample(state: PcmPlayState, raw: u32, now_ms: i64) -> PcmHeadSample {
+    PcmHeadSample { state: state, raw: raw, now_ms: now_ms }
+}
+
+test "PCM raw head expands only Amazon wraps" {
+    let head = PcmHead.new()
+    assert head.position(pcm_sample(.Stopped, 123, 0)) == 0
+    assert head.position(pcm_sample(.Playing, 0xffffffff, 1)) == 4294967295
+    assert head.position(pcm_sample(.Playing, 0x80000001, 2)) == 2147483649
+    assert head.position(pcm_sample(.Playing, 2, 3)) == 4294967298
+    assert head.position(pcm_sample(.Playing, 0xfffffff0, 4)) == 8589934576
+    assert head.position(pcm_sample(.Playing, 0x10, 5)) == 8589934608
+    assert head.position(pcm_sample(.Playing, 0xf, 6)) == 8589934607
+    assert head.position(pcm_sample(.Playing, 0, 7)) == 15
+    assert head.position(pcm_sample(.Paused, 0, 8)) == 8589934592
+
+    head.reset()
+    assert head.position(pcm_sample(.Playing, 0x7fffffff, 9)) == 2147483647
+    assert head.position(pcm_sample(.Paused, 0, 10)) == 0
+}
+
+test "PCM zero head keeps the first stall clock and an incomplete input can request release" {
+    let head = PcmHead.new()
+    assert head.position(pcm_sample(.Playing, 0, 1)) == 0
+    assert !head.is_stalled(1000, 1024)
+    assert head.position(pcm_sample(.Playing, 480, 99)) == 480
+    assert head.position(pcm_sample(.Playing, 0, 100)) == 480
+    assert head.position(pcm_sample(.Playing, 0, 298)) == 480
+    assert head.after_input_attempt(false, 299, 1024) == .Retry
+    assert head.position(pcm_sample(.Stopped, 960, 300)) == 0
+    assert head.after_input_attempt(false, 300, 0) == .Retry
+    assert head.after_input_attempt(true, 300, 1024) == .Handled
+    assert head.after_input_attempt(false, 300, 1024) == .FlushAndRelease
+    assert head.position(pcm_sample(.Paused, 0, 301)) == 0
+    assert !head.is_stalled(1000, 1024)
+    assert head.position(pcm_sample(.Playing, 480, 1001)) == 480
+    assert head.position(pcm_sample(.Playing, 0, 1002)) == 480
+    assert head.position(pcm_sample(.Playing, 481, 1003)) == 481
+    assert !head.is_stalled(1202, 1024)
+
+    assert head.position(pcm_sample(.Playing, 0, 1300)) == 481
+    head.reset()
+    assert !head.is_stalled(1500, 1024)
+    assert head.position(pcm_sample(.Playing, 0, 1500)) == 0
+}
+
+test "PCM underrun follows write attempts and excludes stopped tracks" {
+    let head = PcmHead.new()
+    assert !head.update_underrun(pcm_sample(.Playing, 512, 0), 1024)
+    assert !head.has_pending_data(pcm_sample(.Playing, 1024, 1), 1024)
+    assert head.update_underrun(pcm_sample(.Playing, 1024, 1), 1024)
+    assert !head.update_underrun(pcm_sample(.Playing, 1024, 2), 1024)
+
+    assert !head.update_underrun(pcm_sample(.Playing, 1024, 3), 2048)
+    assert head.update_underrun(pcm_sample(.Paused, 2048, 4), 2048)
+    assert !head.update_underrun(pcm_sample(.Paused, 2048, 5), 3072)
+    assert !head.update_underrun(pcm_sample(.Stopped, 2048, 6), 0)
+    assert !head.update_underrun(pcm_sample(.Paused, 3072, 7), 3072)
+
+    assert !head.update_underrun(pcm_sample(.Playing, 3072, 8), 4096)
+    head.reset()
+    assert !head.update_underrun(pcm_sample(.Playing, 4096, 9), 4096)
+}
+
+test "PCM stop snapshots once and simulates a capped 48 kHz head until reset" {
+    let head = PcmHead.new()
+    let start = pcm_sample(.Playing, 4800, 999)
+    assert head.is_ended(false, start, 9600)
+    assert !head.is_ended(true, start, 9600)
+    assert head.should_pause_track()
+    assert head.stop_after_drain(start, 1000, 9600)
+    assert !head.should_pause_track()
+    assert head.position(pcm_sample(.Stopped, 1, 1000)) == 4800
+    assert !head.stop_after_drain(pcm_sample(.Stopped, 1, 1040), 1040, 1)
+    let before_end = pcm_sample(.Stopped, 0xffffffff, 1099)
+    assert head.position(before_end) == 9552
+    assert !head.is_ended(true, before_end, 9600)
+    let at_end = pcm_sample(.Stopped, 0, 1100)
+    assert head.position(at_end) == 9600
+    assert head.is_ended(true, at_end, 9600)
+    assert head.position(pcm_sample(.Playing, 0xffffffff, 1200)) == 9600
+
+    head.reset()
+    assert head.should_pause_track()
+    assert !head.is_ended(true, at_end, 9600)
+    assert head.position(at_end) == 0
+    assert head.position(pcm_sample(.Playing, 1, 1200)) == 1
+}
