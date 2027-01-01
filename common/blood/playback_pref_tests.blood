@@ -1,0 +1,81 @@
+namespace number_seek
+
+priv fn mode_record(token: str) -> str {
+    let fields = Vec.filled(53, "0")
+    fields[22] = "3"
+    fields[50] = "5"
+    fields[51] = token.clone()
+    fields[52] = "6"
+    std.text.join(fields, "%OB%")
+}
+
+test "playback mode defaults without discarding the selected record or its empty field" {
+    let short = std.text.repeat("%OB%", 51)
+    let interior = mode_record("")
+    for digits in [PlaybackDigits.Jdk11, PlaybackDigits.AndroidApi28] {
+        assert read_player_data(.None) is .None
+        assert restore_playback_mode(.None, digits) == PLAYBACK_MODE_ALL
+        for raw in ["", " \t\n", short.clone()] {
+            let record = PlayerRecord.parse(raw)
+            assert record.raw == raw
+            assert record.field(51) is .None
+            assert restore_playback_mode(.Some(record), digits) == PLAYBACK_MODE_ALL
+        }
+        let record = PlayerRecord.parse(interior)
+        assert record.field(51) is .Some(field) && field == ""
+        assert restore_playback_mode(.Some(record), digits) == PLAYBACK_MODE_ALL
+    }
+}
+
+test "playback mode preserves Java signed integers and rejects invalid spellings" {
+    let cases: [(str, i32); 24] = [
+        ("0", 0), ("1", 1), ("2", 2), ("3", 3), ("4", 4), ("5", 5), ("6", 6),
+        ("+00007", 7), ("-00042", -42), ("-0", 0), ("2147483647", std.i32.MAX),
+        ("-2147483648", std.i32.MIN), ("2147483648", 2), ("-2147483649", 2),
+        ("999999999999999999999999", 2), ("+0000000000000000000000006", 6),
+        ("null", 2), ("+", 2), ("-", 2), (" 3", 2), ("3\n", 2), ("3\x00", 2),
+        ("0x3", 2), ("3.0", 2)
+    ]
+    for (token, expected) in cases {
+        let raw = mode_record(token)
+        let record: Option<PlayerRecord> = .Some(PlayerRecord.parse(raw))
+        assert restore_playback_mode(record, .Jdk11) == expected
+        assert restore_playback_mode(record, .AndroidApi28) == expected
+    }
+}
+
+test "playback mode accepts only Android API 28 BMP decimal digits in Unicode tokens" {
+    let cases: [(str, i32); 13] = [
+        ("٣", 3), ("+०４", 4), ("-١2", -12), ("+１２३", 123),
+        ("-２１４７４８３６４８", std.i32.MIN), ("２１４７４８３６４８", 2),
+        ("𝟛", 2), ("\u{11F53}", 2), ("Ⅲ", 2), ("²", 2), ("−٣", 2),
+        ("٣\n", 2), ("３+４", 2)
+    ]
+    for (token, expected) in cases {
+        let raw = mode_record(token)
+        let record: Option<PlayerRecord> = .Some(PlayerRecord.parse(raw))
+        assert restore_playback_mode(record, .Jdk11) == PLAYBACK_MODE_ALL
+        assert restore_playback_mode(record, .AndroidApi28) == expected
+    }
+}
+
+test "restored playback mode feeds video load and runtime while clicks use the displayed state" {
+    let raw = mode_record("-42")
+    let saved = restore_playback_mode(read_player_data(.Some(raw)), .AndroidApi28)
+    let shorts = RepeatVideo { finish_on_ended: false, belongs_to_shorts_group: true }
+    let finishing = RepeatVideo { finish_on_ended: true, belongs_to_shorts_group: true }
+    assert repeat_button_on_video_loaded(false, saved, shorts) is .None
+    assert repeat_button_on_video_loaded(true, saved, shorts) == .Some(-42)
+    assert repeat_button_on_video_loaded(true, saved, finishing) == .Some(PLAYBACK_MODE_CLOSE)
+    assert runtime_playback_mode(saved, .None, true) == -42
+    assert runtime_playback_mode(saved, .Some(shorts), false) == -42
+    assert runtime_playback_mode(saved, .Some(shorts), true) == PLAYBACK_MODE_ONE
+    assert runtime_playback_mode(saved, .Some(finishing), true) == PLAYBACK_MODE_CLOSE
+
+    let raw = mode_record("4")
+    let saved = restore_playback_mode(read_player_data(.Some(raw)), .Jdk11)
+    let .Some(button) = repeat_button_on_video_loaded(true, saved, finishing) else { assert false; return }
+    assert apply_repeat_mode(false, button) is .None
+    let .Some(change) = apply_repeat_mode(true, button) else { assert false; return }
+    assert change.saved_mode == PLAYBACK_MODE_ALL && change.button_state == PLAYBACK_MODE_ALL
+}
