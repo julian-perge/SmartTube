@@ -15,6 +15,7 @@ pub struct PcmPositionRead {
     pub fallback_head_us: Option<i64>
     pub timestamp: Option<Option<RawTimestamp>>
     pub latency_ms: Option<i32>
+    pub latency_failed: bool = false
     pub source_ended: bool
 }
 
@@ -74,6 +75,12 @@ pub fn PcmPosition.new(sample_rate: i32, buffer_frames: i32, has_latency_method:
 
 pub fn PcmPosition.start(mut tracker: PcmPosition, reset_ns: i64) {
     tracker.poller.reset(reset_ns)
+}
+
+pub fn PcmPosition.replace_track(mut tracker: PcmPosition, sample_rate: i32, buffer_frames: i32, reset_ns: i64) fails { PcmPositionError } {
+    let next = PcmPosition.new(sample_rate, buffer_frames, tracker.has_latency_method, reset_ns)?
+    next.last_latency_us = tracker.last_latency_us
+    tracker = next
 }
 
 pub fn PcmPosition.pause(mut tracker: PcmPosition, draining: bool, reset_clock_ns: () -> i64) -> bool {
@@ -149,14 +156,18 @@ pub fn PcmPosition.read(mut tracker: PcmPosition, input: PcmPositionRead, reset_
             }
         }
         if next.has_latency_method && now.checked_sub(next.last_latency_us)? >= 500000 {
-            let .Some(ms) = input.latency_ms else { fail .MissingObservation }
-            let measured = std.num.max(0, (ms.to_i64() * 1000).checked_sub(next.buffer_us)?)
-            next.latency_us = measured
-            next.last_latency_us = now
-            if measured > 5000000 {
-                invalid_latency_us = .Some(measured)
-                next.latency_us = 0
+            if input.latency_failed {
+                next.has_latency_method = false
+            } else {
+                let .Some(ms) = input.latency_ms else { fail .MissingObservation }
+                let measured = std.num.max(0, (ms.to_i64() * 1000).checked_sub(next.buffer_us)?)
+                next.latency_us = measured
+                if measured > 5000000 {
+                    invalid_latency_us = .Some(measured)
+                    next.latency_us = 0
+                }
             }
+            next.last_latency_us = now
         }
     }
     let position_us = if next.poller.has_timestamp() {

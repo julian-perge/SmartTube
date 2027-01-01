@@ -1,0 +1,81 @@
+namespace number_seek
+
+pub struct BrowsePairCardInput {
+    pub id: u64
+    pub metrics: BrowseCardMetrics
+    pub overlay: CardOverlayInput
+    pub views: CardOverlayViews
+}
+
+pub struct BrowsePairRowInput {
+    pub id: u64
+    pub cards: Vec<BrowsePairCardInput>
+}
+
+pub struct BrowsePairCard {
+    pub id: u64
+    pub bounds: BrowseCard
+    pub commands: Vec<CardOverlayCommand>
+}
+
+pub struct BrowsePairFrame {
+    pub focus: BrowseFocus
+    pub first: BrowsePairCard
+    pub second: BrowsePairCard
+}
+
+@derive(Copy)
+pub enum BrowsePairError { MissingInput, OutOfBounds, StaleIdentity, Unsupported }
+
+priv fn pair_bounds(rows: [BrowseFocusRow], bindings: [BrowsePairRowInput],
+    focus: BrowseFocus) -> (BrowseCard, BrowseCard) fails { BrowsePairError } {
+    if focus.row >= rows.len() { fail .OutOfBounds }
+    let row = rows[focus.row]
+    if focus.column >= row.cards.len() { fail .OutOfBounds }
+    if row.id != focus.row_id || row.cards[focus.column] != focus.card_id { fail .StaleIdentity }
+    if focus.column > 1 { fail .Unsupported }
+    if row.cards.len() < 2 || focus.row >= bindings.len() { fail .MissingInput }
+    let bound = bindings[focus.row]
+    if bound.id != row.id { fail .StaleIdentity }
+    if bound.cards.len() < 2 { fail .MissingInput }
+    if bound.cards[0].id != row.cards[0] || bound.cards[1].id != row.cards[1] ||
+        row.cards[0] == row.cards[1] { fail .StaleIdentity }
+    let .Some(first) = aftka_browse_card(bound.cards[0].metrics, 0, focus.column == 0)
+        else { fail .Unsupported }
+    let .Some(second) = aftka_browse_card(bound.cards[1].metrics, 1, focus.column == 1)
+        else { fail .Unsupported }
+    (first, second)
+}
+
+priv fn pair_card(card: BrowsePairCardInput, move bounds: BrowseCard,
+    resources: CardOverlayResources) -> BrowsePairCard {
+    BrowsePairCard {
+        id: card.id, bounds: bounds, commands: bind_card_overlay(card.overlay, resources, card.views),
+    }
+}
+
+pub fn settled_browse_pair(rows: [BrowseFocusRow], bindings: [BrowsePairRowInput],
+    resources: CardOverlayResources, current: Option<BrowseFocus>,
+    direction: Option<BrowseDirection>) -> BrowsePairFrame fails { BrowsePairError } {
+    let .Some(focus) = current else { fail .MissingInput }
+    let current_bounds = pair_bounds(rows, bindings, focus)?
+    let (selected, (first, second)) = if direction.is_some() {
+        let next = match move_browse_focus(rows, current, direction) {
+            .Moved(value) => value,
+            .MissingInput => fail .MissingInput,
+            .OutOfBounds => fail .OutOfBounds,
+            .StaleFocus => fail .StaleIdentity,
+            .Unsupported => fail .Unsupported,
+        }
+        if next.row != focus.row && next.row_id == focus.row_id { fail .StaleIdentity }
+        (next, pair_bounds(rows, bindings, next)?)
+    } else {
+        (focus, current_bounds)
+    }
+    let cards = bindings[selected.row].cards
+    BrowsePairFrame {
+        focus: selected,
+        first: pair_card(cards[0], move first, resources),
+        second: pair_card(cards[1], move second, resources),
+    }
+}

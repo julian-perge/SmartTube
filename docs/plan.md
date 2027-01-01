@@ -1,6 +1,6 @@
 # Port SmartTube to Blood
 
-Deliver the full Blood app first on the Fire TV Stick AFTKA (kara), Fire OS 7 build PS7713.5443N, Android 9 API 28, with the 32-bit armeabi-v7a ABI. Check the model, build and ABI before comparing runs. Record any change separately.
+Deliver the full Blood app first on the Fire TV Stick AFTSSS (sheldonp), Fire OS 7 build PS7718.5828N, Android 9 API 28, with the 32-bit armeabi-v7a ABI. Check the model, build and ABI before comparing runs. Record any change separately.
 
 Use the pinned [source revision](https://github.com/julian-perge/SmartTube/tree/a4e27f4b4b3883a6a0ecb91528cf3b899584708a) and its SharedModules and MediaServiceCore revisions as the behavioral reference. An older installed app does not change the feature set. Keep APKs, recordings and personal data outside Git. The checkout must have no sibling overrides from [settings.gradle](../settings.gradle).
 
@@ -10,7 +10,7 @@ The Fire TV APK must contain no Java or Kotlin bytecode, including third-party c
 
 Keep the original player and all reference builds and checks. Other devices, API levels, ABI splits, universal packages and additional flavors follow the Fire TV milestone. Their open findings remain recorded. A pass on one device covers only that configuration.
 
-Use Blood 0.0.28 for the app, tools and checks. Look up each capability in the installed standard library, packages and available Blood projects. Try it on the real input. Record the result and any gap before writing a replacement or adding a native dependency.
+Use Blood 0.0.29 for the app, tools and checks. Look up each capability in the installed standard library, packages and available Blood projects. Try it on the real input. Record the result and any gap before writing a replacement or adding a native dependency.
 
 ## After the Fire TV milestone
 
@@ -90,9 +90,21 @@ New content takes precedence over live and Shorts labels. Upcoming videos also u
 
 ## Browse card bounds
 
-Compare the first two fully visible cards in the settled left-to-right Browse row on AFTKA. The reference screen is 1920 by 1080 at 320 dpi. Measure the title, content and clip heights before zoom. The captured values are 92, 72 and 41 pixels. The model rejects other measurements and columns.
+Compare the first two fully visible cards in the settled left-to-right Browse row on AFTSSS. The reference screen is 1920 by 1080 at 320 dpi. Measure the title, content and clip heights before zoom. The model uses fixed heights of 92, 72 and 41 pixels from the earlier AFTKA measurements. On AFTSSS, compare the resulting rectangles with the hierarchy for each focus state. The model rejects other measurements and columns.
 
 `GridFragmentHelper` distributes the spare row width across the cards. `BaseCardView` pivots the focus zoom about the main image. Use the compiled Leanback small zoom fraction when rounding each edge. Substituting a literal 1.10 moves the title top by one pixel. Check the image, clip strip, information field and both text rectangles in the focused and unfocused states. Leave text measurement, artwork, transitions and other layouts with the original renderer.
+
+## Fire TV Browse probe
+
+Build the [standalone probe](../tools/browse/README.md) on a clean stage. The Blood controller binds two synthetic cards at a time. A NativeActivity uses Android views on the main thread to measure and display them. It forwards D-pad events to Blood and saves the selected row and card together.
+
+Compare the two columns by horizontal position. Zoom can reverse their order in the hierarchy. Check the card and its five named regions against the focused row in each original capture. A matching rectangle alone cannot distinguish the two rows. Check the token, visible labels and progress after Down and again after Home. The original app still supplies artwork, scrolling and service data. Removing tools/browse leaves the app unchanged.
+
+## Settled Browse pairs
+
+Call [settled_browse_pair](../common/blood/browse_pair.blood) with ordered focus rows, matching card data, overlay resources and the current selection. Pass `.None` to bind the current pair. With a direction, the function checks the current pair before moving and validates both destination cards before returning their bounds and overlay commands.
+
+Keep the previous selection if the call fails. A row change can keep the first card ID while replacing the second card. Use both row and card identities. This model covers only the first two cards at rest. The original UI still scrolls, measures text, draws cards and handles unsupported moves. Removing the pair model and its tests leaves that UI unchanged.
 
 ## Browse focus movement
 
@@ -108,7 +120,7 @@ Read the launch times separately. The API 28 launch record omits the process ID 
 
 ## Fire TV focus replay
 
-Start on the first card of the first row in the original F-Droid debug app on AFTKA, API 28, at 1920 by 1080 and 320 dpi. Save the initial UI hierarchy and one after each of Right, Left, Down and Up. Keep the captures private.
+Start on the first card of the first row in the original F-Droid debug app on AFTSSS, API 28, at 1920 by 1080 and 320 dpi. Save the initial UI hierarchy and one after each of Right, Left, Down and Up. Keep the captures private.
 
 Name them `ref-before.xml`, `ref-after.xml`, `ref-left.xml`, `ref-down.xml` and `ref-up.xml`. Run `tv replay-fire-focus DIR` on their directory. Expect `(0,0) (0,1) (0,0) (1,0) (0,0)`. Check the row under the outer list because two rows can put their first card at the same bounds.
 
@@ -351,7 +363,9 @@ After a reset, the first presentable input and the next available sink position 
 
 ## PCM playback position
 
-Create a [PcmPosition](../exoplayer-amzn-2.10.6/blood/pcm_position.blood) for each API 28 linear PCM track at normal speed. Supply the sample rate, buffer size in frames and whether the platform can report latency. Pass the sampling and position clocks separately. The head readings are already in microseconds. The fallback can use a different observation.
+Create a [PcmPosition](../exoplayer-amzn-2.10.6/blood/pcm_position.blood) for the first API 28 linear PCM track at normal speed. Supply the sample rate, buffer size in frames and whether the platform can report latency. Pass the sampling and position clocks separately. The head readings are already in microseconds. The fallback can use a different observation.
+
+Set `latency_failed` only when the platform call throws. The tracker keeps its previous latency and disables further calls. When the same tracker attaches to a new track, use `replace_track`. This resets the measured latency and position history while preserving the polling schedule and whether the method remains available.
 
 Pass an outer `.None` for a missing timestamp observation and `.Some(.None)` when the track returned no timestamp. The selector uses a ten-sample offset window when timestamps are unavailable. It reports rejected timestamps and excessive latency to the caller. A failed read leaves the state unchanged.
 
@@ -367,9 +381,9 @@ The original player still validates samples and selects the playback position. R
 
 ## Fire TV AAC timestamps
 
-Use `aftka_aac_slice` for the measured 48 kHz stereo AAC-LC fixture on AFTKA. Supply the zero-based decoded packet index from the start of the clip, the Android output timestamp in microseconds and the decoded frame count. Each packet contains 1,024 interleaved PCM frames. The decoder has removed one priming packet but its first output timestamp is 21,333 microseconds. Do not subtract that delay again from a timeline that already starts at zero.
+Use `aftka_aac_slice` for the measured 48 kHz stereo AAC-LC fixture on AFTKA and AFTSSS. Supply the zero-based decoded packet index from the start of the clip, the Android output timestamp in microseconds and the decoded frame count. Each packet contains 1,024 interleaved PCM frames. The AFTKA decoder removed one priming packet and reported a first output timestamp of 21,333 microseconds. The AFTSSS run accepted the same mapping within the one-microsecond tolerance. Do not subtract that delay again from a timeline that already starts at zero.
 
-The helper rounds to the nearest sample within one microsecond and checks packet order before calling `pcm_window`. At 30 seconds the first slice starts 256 frames into decoded packet 1,407. The full clip ends halfway through the last packet. Check the packet count and the final submitted length at the caller. Other timestamp conventions, partial packets and sink timing need separate checks.
+The helper rounds to the nearest sample within one microsecond and checks packet order before calling `pcm_window`. At 30 seconds the first slice starts 256 frames into the packet at index 1,406. This is the 1,407th decoded packet. The full clip ends 512 frames into the packet at index 4,687. Check the packet count and the final submitted length at the caller. Other timestamp conventions, partial packets and sink timing need separate checks.
 
 ## Decoded audio frames
 
@@ -486,6 +500,16 @@ After six timestamp changes the clock uses the mean interval since synchronizati
 Pass `.None` when the display period or sample is unavailable, including the original unset sentinel. With a supplied sample and positive period, the clock selects the nearest display refresh, takes the earlier one on a tie and subtracts 80 percent of the period. A nonpositive period or arithmetic overflow rejects the call without advancing the clock.
 
 This calculation does not read a display clock, submit a buffer or measure when a picture appeared. Removing the clock and its tests leaves the decoder queue and player unchanged.
+
+## Video output decisions
+
+For API 28, call [RenderDecision.decide](../exoplayer-amzn-2.10.6/blood/render_decision.blood) for each output attempt, including retries. Pass the raw buffer timestamp and the stream offset separately. The offset changes the timestamp sent to metadata listeners. The raw timestamp drives scheduling. Supply the current playback position, loop start, elapsed clock, last render time and display sample for that attempt.
+
+When the Sony frame drop fix is enabled, use `decide_with_sony_fix(input, true)`. A picture is late below -1,000,000 us and very late below -1,500,000 us. Keep the release timestamp for metadata. Pass the Amazon frame drop setting to `OutputCommand.codec_action`. That setting changes only the timed release sent to the codec to zero.
+
+The first eligible picture can render while paused. Timed attempts update the release clock even when the renderer waits. A keyframe request needs a result from the caller. Pass that result and the request's presentation timestamp to `finish_keyframe_drop`. A successful jump waits for new output. A failed jump drops the current picture. Reset the initial position on a seek and reset the clock when the original release helper restarts.
+
+The caller still owns the codec, surface, callbacks, frame counters and playback state. Arithmetic outside the supported range fails without changing the decision state. Removing these two Blood files leaves the player unchanged.
 
 ## Comparisons
 

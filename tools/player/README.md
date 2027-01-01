@@ -2,11 +2,11 @@
 
 This standalone NativeActivity plays one silent 100-second test pattern with Android MediaPlayer. Blood handles input, calls the [shared number-key handler](../../common/blood/) and formats the toast. The host patch returns the digit result to Android. The JNI bridge owns the surface and platform calls.
 
-The [Blood Android target](https://github.com/anomalyco/blood/blob/v0.0.28/docs/targets.md) requires ARM64 and API 28 or later. This diagnostic has a separate package ID and no network permissions. It leaves every SmartTube variant unchanged.
+The [Blood Android target](https://github.com/anomalyco/blood/blob/v0.0.29/docs/targets.md) requires ARM64 and API 28 or later. This diagnostic has a separate package ID and no network permissions. It leaves every SmartTube variant unchanged.
 
 ## Build a disposable APK
 
-Use Blood 0.0.28, JDK 21, Android SDK platform 34, build tools 34.0.0, NDK 29.0.14206865, Git, tar, zip, unzip, shasum and FFmpeg with libx264. Set JAVA_HOME, ANDROID_HOME and ANDROID_NDK_HOME. Run in a POSIX shell from the repository root. Keep the shell open for the device checks.
+Use Blood 0.0.29, JDK 21, Android SDK platform 34, build tools 34.0.0, NDK 29.0.14206865, Git, tar, zip, unzip, shasum and FFmpeg with libx264. Set JAVA_HOME, ANDROID_HOME and ANDROID_NDK_HOME. Run in a POSIX shell from the repository root. Keep the shell open for the device checks.
 
 ```sh
 set -e
@@ -17,8 +17,8 @@ mkdir -p "$D/common" "$D/assets" "$D/lib/arm64-v8a"
 cp -R common/blood "$D/common/"
 cp -R tools/player/app tools/player/AndroidManifest.xml tools/player/package.lock tools/player/workspace.blood "$D/"
 cd "$D"
-git clone --depth 1 --branch v0.0.28 --no-checkout https://github.com/anomalyco/blood.git blood-src
-test "$(git -C blood-src rev-parse HEAD)" = c3b7430d145ebedb7248e0b92a86780d14c8c211
+git clone --depth 1 --branch v0.0.29 --no-checkout https://github.com/anomalyco/blood.git blood-src
+test "$(git -C blood-src rev-parse HEAD)" = e81cbcb1b714fe58b5f7105029795fb684385674
 git -C blood-src archive HEAD pkg/ui/android/host pkg/ui/android/AndroidApp.h pkg/ui/ui_host_abi.h pkg/ui/ui_host_abi_gen.h pkg/ui/ui_clips.h pkg/ui/ui_icons.h pkg/ui/ui_ime.h pkg/ui/mac/ui_types.h | tar -xf - --strip-components 2 -C app
 git -C app apply native_activity.c.diff
 blood pkg fetch

@@ -2,11 +2,17 @@
 
 The [plan](plan.md) starts with SmartTube 33.07 at `a4e27f4b`. M0 and M1 are open. All production builds still use the original app.
 
-The first delivery target is the AFTKA Fire TV Stick on build PS7713.5443N, API 28, armeabi-v7a. The pinned source determines the features. Other configurations follow this milestone.
+The first delivery target is the AFTSSS Fire TV Stick on build PS7718.5828N, API 28, armeabi-v7a. The pinned source determines the features. Other configurations follow this milestone.
+
+Keep the earlier AFTKA results separate. On AFTSSS, the original F-Droid debug app and the layout probe matched all 60 card rectangles across five focus states. The probe used solid colors. Text, artwork and transitions remain open.
+
+The instrumented F-Droid debug app and the Blood player diagnostics requested 30,000 ms on key 3 with the same silent clip. Extra Home events after playback ended failed the longer trace's closing sequence.
+
+Combined audio and video remain open. One run reached the full audio playback head but lacked the last display receipt. Two more runs missed the opening deadline. Neither the silent clip nor the audio head proves synchronization.
 
 | Check | Observation |
 | --- | --- |
-| Fire TV standalone diagnostic at `eae564f4` | On a locally generated silent 100-second AVC clip, key 3 requested 30,000 ms during pause and playback. The first released frame was at 30 seconds. The paused image showed frame 300 and matched after Home. Playing resumed at 33 seconds. Disabled seeking ignored both edges. The clip differed from the earlier emulator fixture. The full app, frame pacing, audio and network playback remain open. |
+| AFTKA standalone diagnostic at `eae564f4` | On a locally generated silent 100-second AVC clip, key 3 requested 30,000 ms during pause and playback. The first released frame was at 30 seconds. The paused image showed frame 300 and matched after Home. Playing resumed at 33 seconds. Disabled seeking ignored both edges. The clip differed from the earlier emulator fixture. The full app, frame pacing, audio and network playback remain open. |
 | [Original package matrix](plan.md#check-all-24-apks) | JDK 17 produced 24 APKs. Each of the six x86 splits contains four native libraries. Beta and stable universals contain both ARM ABIs. F-Droid universals also contain x86. The local release builds were unsigned. |
 | Original bytecode | Beta and stable contain four DEX files per APK. F-Droid contains 20 in debug and three in release. All four APKs in each build share the same DEX hashes. |
 | Original `PlayerUIControllerTest.numberKeySeekConsumesEvent` | One test passed on JDK 11. On JDK 17, Robolectric 4.6.1 failed during teardown with unsupported class file major version 61. |
@@ -20,12 +26,14 @@ The first delivery target is the AFTKA Fire TV Stick on build PS7713.5443N, API 
 | [Fire TV timed video](plan.md#fire-tv-timed-video) | The separate ARMv7 diagnostic tests timed release, seeking and Home on a generated silent AVC clip. The full player still requires audio, adaptive streams and integration tests. |
 | [Video card overlays](plan.md#video-card-overlays) | Native Blood and scalar Wasm matched 35,328 Java cases with simulated widgets. Thumbnail loading, preview playback and drawing remain with Android. |
 | [Browse card bounds](plan.md#browse-card-bounds) | The offline model matches six rectangles in each of two columns with and without focus. It requires the measured text and clip heights. |
+| [Fire TV Browse probe](plan.md#fire-tv-browse-probe) | The [probe](../tools/browse/README.md) exercises two rows with Android text measurement and Blood navigation. It uses synthetic content and solid images. |
+| [Settled Browse pairs](plan.md#settled-browse-pairs) | The offline model follows Right, Left, Down and Up. Stale bindings on either card fail before a frame reaches the caller. |
 | [Browse focus movement](plan.md#browse-focus-movement) | The offline model follows the four recorded D-pad moves. It checks row and card identity and defers transitions that depend on layout. |
 | [Fire TV metrics](plan.md#fire-tv-metrics) | Offline replay read three API 28 samples and rejected memory and graphics files from different processes. The samples use different observation times and establish no performance limit. |
-| [Fire TV focus replay](plan.md#fire-tv-focus-replay) | The [offline check](plan.md#fire-tv-focus-replay) reproduced five focus positions from the original ARMv7 debug app on API 28. Substituting the previous row for Down failed despite identical card bounds. |
+| [AFTKA focus replay](plan.md#fire-tv-focus-replay) | The [offline check](plan.md#fire-tv-focus-replay) reproduced five focus positions from the original ARMv7 debug app on API 28. Substituting the previous row for Down failed despite identical card bounds. |
 | TV driver | Five further ARM64 debug trials passed the [launch and focus check](../.agents/skills/verify-smarttube/SKILL.md). Activity display time ranged from 1,457 to 7,888 ms with a median of 1,952 ms. The trials recorded 108 janky frames out of 211. |
 | Live playback | Neither file intent opened the clip in the original APK. A separate instrumented build played the same silent H.264 asset as the DEX-free Blood probe. On ARM64 TV API 34 both measured 100,000 ms, consumed key 3, requested 30,000 ms and continued rendering. |
-| [Fire TV seek replay](plan.md#fire-tv-seek-replay) | The native checker accepted both paused and playing digit 3 traces paired with the original debug recording. It rejected key 4 and a 30,001 ms request. |
+| [AFTKA seek replay](plan.md#fire-tv-seek-replay) | The native checker accepted both paused and playing digit 3 traces paired with the original debug recording. It rejected key 4 and a 30,001 ms request. |
 | [Blood number-key handler](../common/blood/) | The Wasm build matched all 24 recorded Java cases. An ARM64 TV diagnostic used the same handler with a real player. Key 3 displayed 0:30, a held key requested one seek and disabled seeking passed the key through. |
 | [Subtitle group selection](plan.md#subtitle-group-selection) | Offline fixtures cover marked tracks, holes, bitrate and codec preference. The selector returns the source coordinates or no match. Android still applies the selection. |
 | [Subtitle track comparison](plan.md#subtitle-track-comparison) | The offline comparison distinguishes a missing format from a null language and checks directional prefixes under several locales. Group selection and display stay separate. |
@@ -77,6 +85,7 @@ The first delivery target is the AFTKA Fire TV Stick on build PS7713.5443N, API 
 | [Decoded audio frames](plan.md#decoded-audio-frames) | The [offline helper](plan.md#decoded-audio-frames) selected 3,360,000 contiguous frames after a 30-second seek in silent AAC. The device decoder and audio clock still need separate checks. |
 | [DASH window timing](plan.md#dash-window-timing) | Blood computes the window offset, duration and raw default from supplied period bounds and a clock reading. Android still obtains and refreshes those inputs. |
 | [DASH default position](plan.md#dash-default-position) | Blood projects a supplied default and snaps to a video segment across periods. It distinguishes a projection past the end from unsupported input. |
+| [Video output decisions](plan.md#video-output-decisions) | The offline renderer selects skip, wait, drop, keyframe recovery or render. Device timing and codec operations remain open. |
 | [Frame release times](plan.md#computing-release-times) | The offline clock computes a release time with or without a supplied refresh sample. The player still uses the original helper. Missing and late pictures remain open. |
 | TV search | On API 34 the original provider started without the launcher. Two DEX-free controls failed. One lacked the declared class and the stock suggestions provider lacked its required configuration. |
 

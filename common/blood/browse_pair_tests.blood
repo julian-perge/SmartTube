@@ -1,0 +1,146 @@
+namespace number_seek
+
+priv fn pair_test_card(id: u64, badge: str, progress: f32) -> BrowsePairCardInput {
+    BrowsePairCardInput {
+        id: id,
+        metrics: BrowseCardMetrics {
+            width_px: 1920, height_px: 1080, dpi: 320,
+            title_height: 92, content_height: 72, clip_height: 41,
+        },
+        overlay: CardOverlayInput {
+            percent_watched: progress, has_new_content: false, is_live: false, is_shorts: false,
+            is_upcoming: false, custom_badge: .Some(badge.clone()), preview_mode: 0,
+        },
+        views: CardOverlayViews { badge_enabled: true, has_badge: true, has_progress: true },
+    }
+}
+
+priv fn pair_test_data() -> (Vec<BrowseFocusRow>, Vec<BrowsePairRowInput>, CardOverlayResources) {
+    (
+        [
+            BrowseFocusRow { id: 10, cards: [100, 101, 102], first_card_entry: true },
+            BrowseFocusRow { id: 20, cards: [100, 201], first_card_entry: true },
+        ],
+        [
+            BrowsePairRowInput { id: 10, cards: [pair_test_card(100, "Top A", 0.25), pair_test_card(101, "Top B", 0.0)] },
+            BrowsePairRowInput { id: 20, cards: [pair_test_card(100, "Lower A", 50.5), pair_test_card(201, "Lower B", 0.0)] },
+        ],
+        CardOverlayResources {
+            new_badge: "New", live_badge: "Live", uppercase_shorts: "SHORTS", dark_red: -65536, black: -16777216,
+        },
+    )
+}
+
+priv fn pair_test_start() -> BrowseFocus {
+    BrowseFocus { row: 0, column: 0, row_id: 10, card_id: 100 }
+}
+
+test "Browse pair settles Right Left Down Up with the actual two bindings" {
+    let (rows, bindings, resources) = pair_test_data()
+    bindings[1].cards[0].overlay.is_live = true
+    bindings[1].cards[0].overlay.preview_mode = 1
+    bindings[1].cards[1].overlay.is_upcoming = true
+    let top_first: Vec<CardOverlayCommand> = [
+        .SetProgress(1), .ShowProgress(true), .SetBadgeText("Top A"), .ShowBadge(true), .SetBadgeColor(-16777216),
+    ]
+    let top_second: Vec<CardOverlayCommand> = [
+        .ShowProgress(false), .SetBadgeText("Top B"), .ShowBadge(true), .SetBadgeColor(-16777216),
+    ]
+    let lower_first: Vec<CardOverlayCommand> = [
+        .SetProgress(51), .ShowProgress(true), .SetBadgeText("Live"), .ShowBadge(true), .SetBadgeColor(-65536),
+        .SetPreview, .SetMute(true),
+    ]
+    let lower_second: Vec<CardOverlayCommand> = [
+        .ShowProgress(false), .SetBadgeText("Lower B"), .ShowBadge(true), .SetBadgeColor(-65536),
+    ]
+    let steps: Vec<(Option<BrowseDirection>, u64, u64, u64, u64)> = [
+        (.None, 0, 0, 10, 101),
+        (.Some(.Right), 0, 1, 10, 101),
+        (.Some(.Left), 0, 0, 10, 101),
+        (.Some(.Down), 1, 0, 20, 201),
+        (.Some(.Up), 0, 0, 10, 101),
+    ]
+    let focus = pair_test_start()
+    for (key, row, column, row_id, second_id) in steps {
+        let frame = settled_browse_pair(rows, bindings, resources, .Some(focus), key)?
+        assert frame.focus.row == row && frame.focus.row_id == row_id && frame.focus.column == column
+        assert frame.first.id == 100 && frame.second.id == second_id
+        assert frame.focus.card_id == (if column == 0 { 100 } else { second_id })
+        assert frame.first.bounds.card.left == (if column == 0 { 92 } else { 112 })
+        assert frame.second.bounds.card.left == (if column == 0 { 543 } else { 523 })
+        assert frame.first.bounds.title_text.top == (if column == 0 { 539 } else { 527 })
+        assert frame.second.bounds.title_text.top == (if column == 0 { 527 } else { 539 })
+        if row == 0 {
+            assert frame.first.commands == top_first && frame.second.commands == top_second
+        } else {
+            assert frame.first.commands == lower_first && frame.second.commands == lower_second
+        }
+        focus = frame.focus
+    }
+}
+
+test "Browse pair rejects movement outside the settled viewport" {
+    let (rows, bindings, resources) = pair_test_data()
+    let top = pair_test_start()
+    for key in [BrowseDirection.Left, .Up] {
+        assert (try settled_browse_pair(rows, bindings, resources, .Some(top), .Some(key))) is .Err(.Unsupported)
+    }
+    let right = settled_browse_pair(rows, bindings, resources, .Some(top), .Some(.Right))?
+    for key in [BrowseDirection.Right, .Down] {
+        assert (try settled_browse_pair(rows, bindings, resources, .Some(right.focus), .Some(key))) is .Err(.Unsupported)
+    }
+    rows[1].first_card_entry = false
+    assert (try settled_browse_pair(rows, bindings, resources, .Some(top), .Some(.Down))) is .Err(.Unsupported)
+    let third = BrowseFocus { row: 0, column: 2, row_id: 10, card_id: 102 }
+    assert (try settled_browse_pair(rows, bindings, resources, .Some(third), .None)) is .Err(.Unsupported)
+    let still_top = settled_browse_pair(rows, bindings, resources, .Some(top), .None)?
+    assert still_top.focus.row_id == 10 && still_top.focus.column == 0 && still_top.focus.card_id == 100
+}
+
+test "Browse pair rejects stale focus and stale bindings on either side of a move" {
+    let (rows, bindings, resources) = pair_test_data()
+    let top = pair_test_start()
+    let stale_row = BrowseFocus { row: 0, column: 0, row_id: 20, card_id: 100 }
+    let stale_card = BrowseFocus { row: 0, column: 0, row_id: 10, card_id: 101 }
+    for stale in [stale_row, stale_card] {
+        assert (try settled_browse_pair(rows, bindings, resources, .Some(stale), .None)) is .Err(.StaleIdentity)
+        assert (try settled_browse_pair(rows, bindings, resources, .Some(stale), .Some(.Down))) is .Err(.StaleIdentity)
+    }
+    bindings[1].id = 10
+    assert (try settled_browse_pair(rows, bindings, resources, .Some(top), .Some(.Down))) is .Err(.StaleIdentity)
+    bindings[1].id = 20
+    for row in 0..2 {
+        for column in 0..2 {
+            let original_id = bindings[row].cards[column].id
+            bindings[row].cards[column].id = 999
+            assert (try settled_browse_pair(rows, bindings, resources, .Some(top), .Some(.Down))) is .Err(.StaleIdentity)
+            bindings[row].cards[column].id = original_id
+        }
+    }
+    rows[1].id = 10
+    bindings[1].id = 10
+    assert (try settled_browse_pair(rows, bindings, resources, .Some(top), .Some(.Down))) is .Err(.StaleIdentity)
+    rows[0].cards[1] = 100
+    bindings[0].cards[1].id = 100
+    assert (try settled_browse_pair(rows, bindings, resources, .Some(top), .None)) is .Err(.StaleIdentity)
+}
+
+test "Browse pair requires both metrics and both bindings before emitting commands" {
+    let (rows, bindings, resources) = pair_test_data()
+    let top = pair_test_start()
+    assert (try settled_browse_pair(rows, bindings, resources, .None, .None)) is .Err(.MissingInput)
+    assert (try settled_browse_pair([], bindings, resources, .Some(top), .None)) is .Err(.OutOfBounds)
+    assert (try settled_browse_pair(rows, [], resources, .Some(top), .None)) is .Err(.MissingInput)
+    for row in 0..2 {
+        for column in 0..2 {
+            bindings[row].cards[column].metrics.clip_height = 40
+            assert (try settled_browse_pair(rows, bindings, resources, .Some(top), .Some(.Down))) is .Err(.Unsupported)
+            bindings[row].cards[column].metrics.clip_height = 41
+        }
+    }
+    let _ = bindings[1].cards.pop()?
+    assert (try settled_browse_pair(rows, bindings, resources, .Some(top), .Some(.Down))) is .Err(.MissingInput)
+    let _ = rows[0].cards.pop()?
+    let _ = rows[0].cards.pop()?
+    assert (try settled_browse_pair(rows, bindings, resources, .Some(top), .Some(.Down))) is .Err(.MissingInput)
+}

@@ -1,0 +1,12 @@
+<resources>
+    <string name="card_0">Alpine sunrise</string>
+    <string name="card_1">Coastal paths</string>
+    <string name="card_2">夜の街を歩く</string>
+    <string name="card_3">星空の観察</string>
+    <string name="card_4">Mountain trails</string>
+    <string name="card_5">Sea cliffs</string>
+    <string name="card_6">夕暮れの散歩</string>
+    <string name="card_7">北の空</string>
+    <string name="badge_new">New</string>
+    <string name="badge_live">Live</string>
+</resources>

@@ -1,10 +1,10 @@
 # Check timed video on the Fire TV Stick
 
-This diagnostic runs on the AFTKA with Fire OS build PS7713.5443N, API 28 and armeabi-v7a. It plays one generated silent video. Blood handles the keys and chooses when to release decoded pictures. The native host calls Android through the platform interfaces. The [original player](../) remains available.
+This diagnostic runs on the AFTSSS with Fire OS build PS7718.5828N, API 28 and armeabi-v7a. It plays one generated silent video. Blood handles the keys and chooses when to release decoded pictures. The native host calls Android through the platform interfaces. The [ARM64 Blood diagnostic](../) remains available.
 
 ## Build a disposable APK
 
-Use a clean checkout with Blood 0.0.28, JDK 21, Android platform 34, build tools 34.0.0 and NDK 29.0.14206865. Set ANDROID_HOME, JAVA_HOME and NDK to those directories. Use the host directory name under the NDK prebuilt directory for HOST. In a POSIX shell with CMake, Ninja, Clang, OpenSSL development files, curl, shasum, tar, zip, unzip and FFmpeg with libx264, start at the repository root.
+Use a clean checkout with Blood 0.0.29, JDK 21, Android platform 34, build tools 34.0.0 and NDK 29.0.14206865. Set ANDROID_HOME, JAVA_HOME and NDK to those directories. Use the host directory name under the NDK prebuilt directory for HOST. In a POSIX shell with CMake, Ninja, Clang, OpenSSL development files, curl, shasum, tar, zip, unzip and FFmpeg with libx264, start at the repository root.
 
 ```sh
 set -eu
