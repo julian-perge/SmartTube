@@ -1,0 +1,156 @@
+namespace number_seek
+
+priv fn home_video(id: u64, position: u64, watched: f32) -> BrowseHomeVideo {
+    BrowseHomeVideo {
+        id: id, source_position: position, eligible: true, duplicate_key: .None,
+        title: .None, subtitle: .None, card_artwork: .None, background_artwork: .None,
+        percent_watched: watched, resolved_display_progress: .None, has_new_content: false, is_live: false,
+        is_shorts: false, is_upcoming: false, badge: .None,
+    }
+}
+
+priv fn home_group(id: u64, position: u64, move title: Option<str>,
+    move videos: Vec<BrowseHomeVideo>) -> BrowseHomeGroup {
+    BrowseHomeGroup {
+        id: id, source_position: position + 4, group_position: position, title: title,
+        kind: .Ordinary, first_card_entry: true, videos: videos,
+    }
+}
+
+priv fn watched_videos() -> Vec<BrowseHomeVideo> {
+    let thresholds: Vec<f32> = [-1.0, 0.0, 9.0, 10.0, 11.0, 80.0, 81.0, 95.0, 96.0, 100.0]
+    let videos: Vec<BrowseHomeVideo> = []
+    for i in 0..thresholds.len() {
+        videos.push(home_video(i, i + 20, thresholds[i]))
+    }
+    videos
+}
+
+test "Home title fallback and watched filtering use resolved group positions" {
+    let hidden = home_group(5, 0, .None, [home_video(0, 0, 0.0)])
+    hidden.kind = .Hidden
+    let rows = project_home_browse_rows([
+        move hidden,
+        home_group(6, 0, .None, watched_videos()),
+        home_group(7, 1, .Some(""), watched_videos()),
+    ], .Some("Home"), "Sugerencias", 0)?
+    assert rows.presentation.len() == 2
+    assert rows.presentation[0].source_position == 4 && rows.presentation[0].group_position == 0
+    assert rows.presentation[1].source_position == 5 && rows.presentation[1].group_position == 1
+    assert rows.presentation[0].title == "Home"
+    assert rows.presentation[1].title == "Sugerencias"
+    assert rows.focus[0].cards == [0, 1, 2, 4, 5, 6, 7]
+    assert rows.focus[1].cards == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    assert rows.presentation[0].cards[3].source_position == 24
+    assert rows.presentation[0].cards[3].overlay.percent_watched == 11.0
+}
+
+test "Home filters service progress before restoring display progress" {
+    let restored = home_video(1, 0, -1.0)
+    restored.resolved_display_progress = .Some(96.0)
+    let service_watched = home_video(2, 1, 96.0)
+    service_watched.resolved_display_progress = .Some(11.0)
+    let later_watched = home_video(4, 0, 96.0)
+    later_watched.resolved_display_progress = .Some(11.0)
+    let rows = project_home_browse_rows([
+        home_group(1, 0, .None, [move restored, move service_watched, home_video(3, 2, -1.0)]),
+        home_group(2, 1, .None, [move later_watched]),
+    ], .None, "Suggestions", 0)?
+    assert rows.focus[0].cards == [1, 3]
+    assert rows.focus[1].cards == [4]
+    assert rows.presentation[0].cards[0].overlay.percent_watched == 96.0
+    assert rows.presentation[0].cards[1].overlay.percent_watched == -1.0
+    assert rows.presentation[1].cards[0].overlay.percent_watched == 96.0
+    let resources = CardOverlayResources {
+        new_badge: "New", live_badge: "Live", uppercase_shorts: "SHORTS", dark_red: 1, black: 0,
+    }
+    let views = CardOverlayViews { badge_enabled: false, has_badge: false, has_progress: true }
+    let commands = bind_card_overlay(rows.presentation[0].cards[0].overlay, resources, views)
+    assert commands[0] == .SetProgress(96)
+    assert commands[1] == .ShowProgress(true)
+}
+
+test "Home deduplication keeps the first eligible occurrence and preserves display values" {
+    let hidden = home_video(20, 0, 0.0)
+    hidden.eligible = false
+    hidden.duplicate_key = .Some(1)
+    let watched = home_video(21, 1, 10.0)
+    watched.duplicate_key = .Some(1)
+    let first = home_video(22, 2, 11.0)
+    first.duplicate_key = .Some(1)
+    first.title = .Some("Visible A")
+    first.subtitle = .Some("")
+    first.card_artwork = .Some("card-3")
+    first.background_artwork = .Some("background-4")
+    first.badge = .Some("")
+    first.is_upcoming = true
+    let duplicate = home_video(23, 3, 0.0)
+    duplicate.duplicate_key = .Some(1)
+    let rows = project_home_browse_rows([
+        home_group(1, 0, .None, [move hidden, move watched, move first, move duplicate, home_video(24, 4, -1.0)]),
+    ], .None, "Suggestions", 1)?
+    assert rows.presentation[0].title == "Suggestions"
+    assert rows.focus[0].cards == [22, 24]
+    let card = rows.presentation[0].cards[0]
+    assert card.id == 22 && card.source_position == 2
+    assert card.title == .Some("Visible A") && card.subtitle == .Some("")
+    assert card.card_artwork == .Some("card-3")
+    assert card.background_artwork == .Some("background-4")
+    let resources = CardOverlayResources {
+        new_badge: "New", live_badge: "Live", uppercase_shorts: "SHORTS", dark_red: 1, black: 0,
+    }
+    let views = CardOverlayViews { badge_enabled: true, has_badge: true, has_progress: true }
+    assert bind_card_overlay(card.overlay, resources, views) == [
+        .SetProgress(11), .ShowProgress(true), .SetBadgeText(""), .ShowBadge(true),
+        .SetBadgeColor(1), .SetPreview, .SetMute(true),
+    ]
+    assert bind_card_overlay(rows.presentation[0].cards[1].overlay, resources, views) == [
+        .ShowProgress(false), .ShowBadge(false), .SetBadgeColor(0), .SetPreview, .SetMute(true),
+    ]
+}
+
+test "Down preserves a shared first card handle and selects the other row's second card" {
+    let rows = project_home_browse_rows([
+        home_group(1, 0, .Some("First"), [home_video(20, 0, 0.0), home_video(21, 1, 0.0)]),
+        home_group(2, 1, .Some("Second"), [home_video(20, 0, 0.0), home_video(22, 1, 0.0)]),
+    ], .None, "Suggestions", 0)?
+    let current = BrowseFocus { row: 0, column: 0, row_id: 1, card_id: 20 }
+    let .Moved(next) = move_browse_focus(rows.focus, .Some(current), .Some(.Down)) else {
+        assert false
+        return
+    }
+    assert next.row == 1 && next.row_id == 2 && next.column == 0 && next.card_id == 20
+    assert rows.presentation[next.row].cards[1].id == 22
+}
+
+test "Home projection skips filtered rows and keeps singleton rows" {
+    let rows = project_home_browse_rows([
+        home_group(1, 0, .Some("Filtered"), [home_video(10, 0, 100.0)]),
+        home_group(2, 1, .Some("Visible"), [home_video(11, 0, 100.0)]),
+    ], .Some("Home"), "Suggestions", 0)?
+    assert rows.presentation.len() == 1 && rows.focus.len() == 1
+    assert rows.presentation[0].title == "Visible"
+    assert rows.presentation[0].group_position == 1
+    assert rows.focus[0].cards == [11]
+}
+
+test "Home projection rejects unresolved rows, Shorts layouts and ambiguous handles" {
+    let unknown = home_group(1, 0, .None, [])
+    unknown.kind = .Unsupported
+    assert (try { project_home_browse_rows([move unknown], .None, "Suggestions", 0)? }) is .Err(.Unsupported)
+
+    let videos: Vec<BrowseHomeVideo> = []
+    for i in 0..9 {
+        let video = home_video(i, i, 0.0)
+        video.is_shorts = i < 8
+        videos.push(video)
+    }
+    let shorts = home_group(1, 0, .None, move videos)
+    assert (try { project_home_browse_rows([move shorts], .None, "Suggestions", 0)? }) is .Err(.Unsupported)
+
+    let repeated_card = home_group(1, 0, .None, [home_video(1, 0, 0.0), home_video(1, 1, 0.0)])
+    assert (try { project_home_browse_rows([move repeated_card], .None, "Suggestions", 0)? }) is .Err(.AmbiguousCardId)
+    let first = home_group(1, 0, .None, [home_video(1, 0, 0.0)])
+    let repeated_row = home_group(1, 1, .None, [home_video(1, 0, 0.0)])
+    assert (try { project_home_browse_rows([move first, move repeated_row], .None, "Suggestions", 0)? }) is .Err(.AmbiguousRowId)
+}
