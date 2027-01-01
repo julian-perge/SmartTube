@@ -1,4 +1,5 @@
 ts	phase	decision	why	evidence	result
+2027-01-01T03:18:35Z	M1	Test timed video in a dedicated Fire TV package	The shared number-key path needs an installed ARMv7 check without changing Stable	tools/player/fire/README.md, plan.md#fire-tv-timed-video	Keep the existing ARM64 diagnostic and all original variants
 2027-01-01T02:09:35Z	M1	Deliver the full port first on Fire TV AFTKA API 28	The device accepts 32-bit ARM and the pinned source defines the required features	plan.md#what-has-to-pass, STATUS.md	Defer other configurations and preserve their original builds and checks
 2026-12-31T01:19:14Z	M0	Freeze the original before porting	Keep identical inputs for both implementations	a4e27f4b, .gitmodules, settings.gradle	Reference APKs built for stfdroidDebug
 2026-12-31T01:24:30Z	M0	Use JDK 11 for the original seek test	The original Robolectric version rejects class file major version 61 in teardown on JDK 17	a4e27f4b, :common:testStfdroidDebugUnitTest --tests *PlayerUIControllerTest*	One test passed on JDK 11
