@@ -71,6 +71,71 @@ test "API 28 drops and schedules against adjusted time with strict thresholds" {
     assert state.decide(last)? == .Render { presentation_us: 99876, release_ns: 499999000 }
 }
 
+test "Sony fix uses raw lateness for dummy and force rendering" {
+    let state = RenderDecision.new()
+    let input = output_timing(2000000, -1000000)
+    input.dummy_surface = true
+    assert state.decide_with_sony_fix(input, true)? == .Wait
+    input.buffer_pts_us -= 1
+    assert state.decide_with_sony_fix(input, true)? == .Skip { presentation_us: 999876 }
+    input.dummy_surface = false
+    input.last_render_us = 900000
+    assert state.decide_with_sony_fix(input, true)? == .Wait
+    input.last_render_us -= 1
+    input.buffer_pts_us += 1
+    assert state.decide_with_sony_fix(input, true)? == .Wait
+    input.buffer_pts_us -= 1
+    assert state.decide_with_sony_fix(input, true)? ==
+        .Render { presentation_us: 999876, release_ns: 1000000000 }
+}
+
+test "Sony fix uses adjusted lateness for timed drop and keyframe requests" {
+    let state = RenderDecision.new()
+    assert state.decide_with_sony_fix(output_timing(0, 0), true)? == .Wait
+    for (early_us, expected) in [
+        (-1500001i64, OutputCommand.TryKeyframe { position_us: 2000000, presentation_us: 500876 }),
+        (-1500000, .Drop { presentation_us: 500877 }),
+        (-1000001, .Drop { presentation_us: 1000876 }),
+        (-1000000, .Render { presentation_us: 1000877, release_ns: 0 }),
+        (-30001, .Render { presentation_us: 1970876, release_ns: 969999000 }),
+    ] {
+        state.reset_clock()
+        let input = output_timing(2000000, early_us + 1000)
+        input.loop_start_us -= 1000
+        assert state.decide_with_sony_fix(input, true)? == expected
+    }
+    let last = output_timing(2000000, -1500001)
+    last.last_buffer = true
+    last.decode_only = true
+    state.reset_clock()
+    assert state.decide_with_sony_fix(last, true)? ==
+        .Render { presentation_us: 499876, release_ns: -500001000 }
+}
+
+test "Amazon fix changes only the codec release timestamp" {
+    let state = RenderDecision.new()
+    let first = output_timing(0, 0)
+    first.rendered_first = false
+    let immediate = state.decide_with_sony_fix(first, true)?
+    assert immediate == .Render { presentation_us: -123, release_ns: 1000000000 }
+    assert immediate.codec_action(false) == .ReleaseAt { release_ns: 1000000000 }
+    assert immediate.codec_action(true) == .ReleaseAt { release_ns: 0 }
+
+    let timed = state.decide_with_sony_fix(output_timing(600000, -30001), true)?
+    assert timed == .Render { presentation_us: 569876, release_ns: 969999000 }
+    assert timed.codec_action(false) == .ReleaseAt { release_ns: 969999000 }
+    assert timed.codec_action(true) == .ReleaseAt { release_ns: 0 }
+
+    for amazon_fix in [false, true] {
+        let skip = OutputCommand.Skip { presentation_us: 1 }
+        assert skip.codec_action(amazon_fix) == .ReleaseWithoutRender
+        let request = OutputCommand.TryKeyframe { position_us: 2000000, presentation_us: 1 }
+        assert request.codec_action(amazon_fix) == .Keep
+        assert finish_keyframe_drop(1, true).codec_action(amazon_fix) == .Keep
+        assert finish_keyframe_drop(1, false).codec_action(amazon_fix) == .ReleaseWithoutRender
+    }
+}
+
 test "clock remembers timed waits and repeated PTS while bypasses leave the prediction alone" {
     let state = RenderDecision.new()
     assert state.decide(output_timing(0, 0))? == .Wait

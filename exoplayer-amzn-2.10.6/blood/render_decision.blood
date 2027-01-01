@@ -25,6 +25,23 @@ pub enum OutputCommand {
     Render { presentation_us: i64, release_ns: i64 },
 }
 
+@derive(Copy, Eq)
+pub enum CodecAction {
+    Keep,
+    ReleaseWithoutRender,
+    ReleaseAt { release_ns: i64 },
+}
+
+pub fn OutputCommand.codec_action(command: OutputCommand, amazon_frame_drop_fix: bool) -> CodecAction {
+    match command {
+        .Wait | .TryKeyframe { .. } => .Keep,
+        .Skip { .. } | .Drop { .. } => .ReleaseWithoutRender,
+        .Render { release_ns, .. } => .ReleaseAt {
+            release_ns: if amazon_frame_drop_fix { 0 } else { release_ns },
+        },
+    }
+}
+
 pub fn finish_keyframe_drop(presentation_us: i64, succeeded: bool) -> OutputCommand {
     if succeeded { .Wait } else { .Drop { presentation_us } }
 }
@@ -51,23 +68,30 @@ pub fn RenderDecision.reset_clock(mut state: RenderDecision) {
 
 pub fn RenderDecision.decide(mut state: RenderDecision, input: OutputTiming) -> OutputCommand
     fails { std.Overflow, InvalidVsyncPeriod } {
+    state.decide_with_sony_fix(input, false)?
+}
+
+pub fn RenderDecision.decide_with_sony_fix(mut state: RenderDecision, input: OutputTiming, sony_frame_drop_fix: bool)
+    -> OutputCommand fails { std.Overflow, InvalidVsyncPeriod } {
     let initial_position_us = if state.initial_position_us == TIME_UNSET {
         input.position_us
     } else {
         state.initial_position_us
     }
-    let command = decide_buffer(mut state, input, initial_position_us)?
+    let command = decide_buffer(mut state, input, initial_position_us, sony_frame_drop_fix)?
     state.initial_position_us = initial_position_us
     command
 }
 
-priv fn decide_buffer(mut state: RenderDecision, input: OutputTiming, initial_position_us: i64) -> OutputCommand
-    fails { std.Overflow, InvalidVsyncPeriod } {
+priv fn decide_buffer(
+    mut state: RenderDecision, input: OutputTiming, initial_position_us: i64, sony_frame_drop_fix: bool,
+) -> OutputCommand fails { std.Overflow, InvalidVsyncPeriod } {
     let presentation_us = input.buffer_pts_us.checked_sub(input.stream_offset_us)?
     if input.decode_only && !input.last_buffer { return .Skip { presentation_us } }
 
     let early_us = input.buffer_pts_us.checked_sub(input.position_us)?
-    let late = early_us < -30000
+    let late_threshold_us: i64 = if sony_frame_drop_fix { -1000000 } else { -30000 }
+    let late = early_us < late_threshold_us
     if input.dummy_surface {
         return if late { .Skip { presentation_us } } else { .Wait }
     }
@@ -91,10 +115,11 @@ priv fn decide_buffer(mut state: RenderDecision, input: OutputTiming, initial_po
     state.clock = next
 
     if !input.last_buffer {
-        if adjusted_early_us < -500000 {
+        let very_late_threshold_us: i64 = if sony_frame_drop_fix { -1500000 } else { -500000 }
+        if adjusted_early_us < very_late_threshold_us {
             return .TryKeyframe { position_us: input.position_us, presentation_us }
         }
-        if adjusted_early_us < -30000 { return .Drop { presentation_us } }
+        if adjusted_early_us < late_threshold_us { return .Drop { presentation_us } }
     }
     if adjusted_early_us < 50000 {
         return .Render { presentation_us, release_ns: adjusted_ns }

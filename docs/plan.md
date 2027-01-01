@@ -449,6 +449,8 @@ This calculation does not read a display clock, submit a buffer or measure when 
 
 For API 28, call [RenderDecision.decide](../exoplayer-amzn-2.10.6/blood/render_decision.blood) for each output attempt, including retries. Pass the raw buffer timestamp and the stream offset separately. The offset changes the timestamp sent to metadata listeners. The raw timestamp drives scheduling. Supply the current playback position, loop start, elapsed clock, last render time and display sample for that attempt.
 
+When the Sony frame drop fix is enabled, use `decide_with_sony_fix(input, true)`. A picture is late below -1,000,000 us and very late below -1,500,000 us. Keep the release timestamp for metadata. Pass the Amazon frame drop setting to `OutputCommand.codec_action`. That setting changes only the timed release sent to the codec to zero.
+
 The first eligible picture can render while paused. Timed attempts update the release clock even when the renderer waits. A keyframe request needs a result from the caller. Pass that result and the request's presentation timestamp to `finish_keyframe_drop`. A successful jump waits for new output. A failed jump drops the current picture. Reset the initial position on a seek and reset the clock when the original release helper restarts.
 
 The caller still owns the codec, surface, callbacks, frame counters and playback state. Arithmetic outside the supported range fails without changing the decision state. Removing these two Blood files leaves the player unchanged.
