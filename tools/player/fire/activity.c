@@ -19,7 +19,7 @@ typedef struct w2c_env {
     jmethodID discard_output, timed_output;
     int frame, broken;
     int output_index, playing, eos, submitted;
-    int output_eos, ended, active;
+    int output_eos, ended, active, queued_exact;
     int64_t target, position, pts;
     int64_t previous_position, queued_ns;
     int64_t anchor_us, anchor_ns;
@@ -179,6 +179,7 @@ static int prepare(Host *h) {
     cls = ref((*e)->FindClass(e,"android/media/MediaCodec$BufferInfo"));
     h->info = construct(cls,"()V");
     h->output_eos = 0;
+    h->queued_exact = 0;
     h->eos = h->submitted = h->playing = 0;
     h->position = h->previous_position = h->queued_ns = 0;
     h->target = -1;
@@ -288,6 +289,7 @@ static int operate(Host *h, u32 op, int64_t value, int64_t *result) {
             h->previous_position = h->position;
             h->position = h->pts;
             h->queued_ns = value;
+            h->queued_exact = h->target >= 0;
             h->target = -1;
         } else {
             (*e)->CallVoidMethod(e,p,h->discard_output,h->output_index,(jboolean)0);
@@ -315,6 +317,7 @@ static int operate(Host *h, u32 op, int64_t value, int64_t *result) {
     case 17: *result = h->previous_position; break;
     case 18: h->ended = 0; break;
     case 19: *result = h->output_eos; break;
+    case 20: *result = h->queued_exact; break;
     default: return 0;
     }
     return 1;

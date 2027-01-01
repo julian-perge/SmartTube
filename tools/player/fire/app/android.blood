@@ -164,7 +164,7 @@ priv fn window(opening: i32, saved: i64, playing: i32, target_us: i64,
     if opening == 0 {
         let position_us = if target_us >= 0 {
             target_us
-        } else if player(16, 0) > player(15, 0) && player(5, 0) >= 0 {
+        } else if player(16, 0) > player(15, 0) && player(5, 0) >= 0 && player(20, 0) == 0 {
             player(17, 0)
         } else { player(4, 1) }
         let position = position_us / 1000
@@ -218,6 +218,7 @@ test "Home saves the last due frame when a later one is queued" {
                 if op == 16 { return deadline }
                 if op == 15 { return now }
                 if op == 5 { return playing.to_i64() }
+                if op == 20 { return 0 }
                 if op == 17 { return 32200000 }
                 if op == 4 {
                     assert value == 1
@@ -228,6 +229,38 @@ test "Home saves the last due frame when a later one is queued" {
             }, { _ => () })
             assert saved == (if now < deadline { 32200 } else { 32300 })
         }
+    }
+}
+
+test "Home retains an exact target already submitted for a future timestamp" {
+    let now: i64 = 1000000000000
+    for playing in [0i32, 1] {
+        let saved = window(0, -1, playing, -1, { op, value =>
+            if op == 16 { return now + 20000000 }
+            if op == 15 { return now }
+            if op == 5 { return playing.to_i64() }
+            if op == 20 { return 1 }
+            if op == 17 { return 0 }
+            if op == 4 {
+                assert value == 1
+                return 35200000
+            }
+            assert op == 8
+            1
+        }, { _ => () })
+        assert saved == 35200
+        let started = false
+        assert window(1, saved, playing, -1, { op, value =>
+            if op == 0 { return 1 }
+            if op == 3 {
+                assert value == 35200
+                return 1
+            }
+            assert op == 6
+            started = true
+            1
+        }, { _ => () }) == 35200
+        assert started == (playing == 1)
     }
 }
 
@@ -347,14 +380,20 @@ priv fn dispatch(pts: i64, target_us: i64, player: (i32, i64) -> i64, report: st
     let now = player(15, 0)
     let queued_ns = player(16, 0)
     let anchor_ns = player(13, -1)
-    let start_ns = if anchor_ns == 0 { std.num.max(now, queued_ns) } else { anchor_ns }
+    let lead_ns: i64 = if anchor_ns == 0 && target_us >= 0 { 20000000 } else { 0 }
+    if now <= 0 || now > std.i64.MAX - lead_ns {
+        report("invalid clock pts_us=$pts now_ns=$now lead_ns=$lead_ns")
+        let _ = player(12, 0)
+        return 0
+    }
+    let start_ns = if anchor_ns == 0 { std.num.max(now + lead_ns, queued_ns) } else { anchor_ns }
     let anchor_us = if anchor_ns == 0 {
         let start_us = if target_us >= 0 { pts } else { player(4, 1) }
         let _ = player(14, start_us)
         let _ = player(13, start_ns)
         start_us
     } else { player(14, -1) }
-    if now <= 0 || pts < anchor_us || pts - anchor_us > (std.i64.MAX - start_ns) / 1000 {
+    if pts < anchor_us || pts - anchor_us > (std.i64.MAX - start_ns) / 1000 {
         report("invalid clock pts_us=$pts anchor_us=$anchor_us anchor_ns=$start_ns now_ns=$now")
         let _ = player(12, 0)
         return 0
@@ -409,7 +448,7 @@ test "restored EOF decodes preroll and submits the exact final picture" {
             if line == "trial=exact_output" { exact_output = true }
         })
     }
-    assert exact_output && releases == [0, now]
+    assert exact_output && releases == [0, now + 20000000]
 }
 
 test "last picture remains eligible and empty EOS fails an outstanding seek" {
@@ -423,7 +462,7 @@ test "last picture remains eligible and empty EOS fails an outstanding seek" {
         releases.push(value)
         now
     }, { _ => () })
-    assert delay == 0 && releases == [now]
+    assert delay == 0 && releases == [now + 20000000]
     let early: Vec<i64> = [-2, 29900000]
     for pts in early {
         let failed = false
@@ -436,7 +475,7 @@ test "last picture remains eligible and empty EOS fails an outstanding seek" {
         }, { _ => () })
         assert failed
     }
-    assert releases == [now, 0, 0]
+    assert releases == [now + 20000000, 0, 0]
 }
 
 test "reject early presentation and detect a late frame" {
@@ -491,6 +530,46 @@ test "dispatch keeps its anchor and rejects a one nanosecond excess" {
         }, { _ => () })
         assert dispatched && failed == (late == 16666668)
     }
+}
+
+test "first exact picture submits ahead of request and the next keeps that anchor" {
+    let ready: i64 = 1000000000000
+    let request = ready + 20000000
+    let actual_dispatch = ready + 10000
+    let anchor_ns: i64 = 0
+    let anchor_us: i64 = -1
+    assert dispatch(35200000, 35200000, { op, value =>
+        if op == 15 { return ready }
+        if op == 16 { return 0 }
+        if op == 13 {
+            if value >= 0 { anchor_ns = value }
+            return anchor_ns
+        }
+        if op == 14 {
+            assert value == 35200000
+            anchor_us = value
+            return value
+        }
+        assert op == 10 && value == request
+        actual_dispatch
+    }, { line =>
+        if line.contains("render=true") {
+            assert line.contains("requested_ns=$request dispatch_ns=$actual_dispatch")
+        }
+    }) == 0
+    assert anchor_ns == request && anchor_us == 35200000
+    let next_request = request + 100000000
+    let next_dispatch = next_request - 40000000
+    assert dispatch(35300000, -1, { op, value =>
+        if op == 15 { return next_dispatch }
+        if op == 16 { return request }
+        if op == 13 || op == 14 {
+            assert value == -1
+            return if op == 13 { anchor_ns } else { anchor_us }
+        }
+        assert op == 10 && value == next_request
+        next_dispatch
+    }, { _ => () }) == 0
 }
 
 test "input wake rechecks the same deadline within the submission window" {
