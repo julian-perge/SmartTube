@@ -1,0 +1,77 @@
+namespace number_seek
+
+test "store hashes Java UTF-16 units with i32 wrapping" {
+    let cases: Vec<(str, i32)> = [("", 0), ("é", 233), ("😀", 1772899), ("a\x00b", 93315),
+        ("\x04\x1a\x00\x13\x1d\x18\x03", -1)]
+    for (text, hash) in cases {
+        let result = store_write(Map.new<str, i32>(), "key", .Some(text.clone()))
+        assert result.attempted.lookup("key") == .Some(hash)
+        assert result.requests == [.WriteFile("key", .Some(text.clone()))]
+    }
+}
+
+test "store suppresses an identical retry after a simulated failed open" {
+    let first = store_write(Map.new<str, i32>(), "key", .Some("Aa"))
+    assert first.requests == [.WriteFile("key", .Some("Aa"))]
+    let retry = store_write(move first.attempted, "key", .Some("Aa"))
+    assert retry.requests.is_empty()
+    let collision = store_write(move retry.attempted, "key", .Some("BB"))
+    assert collision.requests.is_empty()
+    let other = store_write(move collision.attempted, "key", .Some("changed"))
+    assert other.requests == [.WriteFile("key", .Some("changed"))]
+    let again = store_write(move other.attempted, "key", .Some("BB"))
+    assert again.requests == [.WriteFile("key", .Some("BB"))]
+}
+
+test "store distinguishes a null payload from a suppressed request" {
+    let first = store_write(Map.new<str, i32>(), "key", .None)
+    assert first.requests == [.WriteFile("key", .None)]
+    assert first.attempted.lookup("key") == .Some(-1)
+    let collision = store_write(move first.attempted, "key", .Some("\x04\x1a\x00\x13\x1d\x18\x03"))
+    assert collision.requests.is_empty()
+    let empty = store_write(move collision.attempted, "key", .Some(""))
+    assert empty.requests == [.WriteFile("key", .Some(""))]
+}
+
+test "store missing files clear legacy before requesting a write" {
+    let fallback = store_read(Map.new<str, i32>(), "key", .None, .Some("legacy"))
+    assert fallback.value == .Some("legacy")
+    assert fallback.requests == [.ClearLegacy("key"), .WriteFile("key", .Some("legacy"))]
+    let retry = store_read(move fallback.attempted, "key", .None, .Some("legacy"))
+    assert retry.value == .Some("legacy")
+    assert retry.requests == [.ClearLegacy("key")]
+    let missing = store_read(move retry.attempted, "key", .None, .None)
+    assert missing.value.is_none()
+    assert missing.requests == [.ClearLegacy("key"), .WriteFile("key", .None)]
+    let empty_legacy = store_read(move missing.attempted, "key", .None, .Some(""))
+    assert empty_legacy.value == .Some("")
+    assert empty_legacy.requests == [.ClearLegacy("key"), .WriteFile("key", .Some(""))]
+}
+
+test "store reads present files including empty files without updating attempts" {
+    let first = store_write(Map.new<str, i32>(), "key", .Some("Aa"))
+    let read = store_read(move first.attempted, "key", .Some(""), .Some("legacy"))
+    assert read.value == .Some("") && read.requests.is_empty()
+    assert read.attempted.lookup("key") == .Some(2112)
+    let another = store_read(move read.attempted, "other", .Some("disk"), .None)
+    assert another.value == .Some("disk") && another.requests.is_empty()
+    assert another.attempted.lookup("other").is_none()
+}
+
+test "store history follows effective profile keys and instance lifetime" {
+    let global = player_key(false, .Some("A"))
+    let a = player_key(true, .Some(selected_name(.Some("A One"))))
+    let b = player_key(true, .Some("B"))
+    let first = store_write(Map.new<str, i32>(), global, .Some("same"))
+    let second = store_write(move first.attempted, a, .Some("same"))
+    let third = store_write(move second.attempted, b, .Some("same"))
+    assert first.requests == [.WriteFile("video_player_data", .Some("same"))]
+    assert second.requests == [.WriteFile("A_One_video_player_data", .Some("same"))]
+    assert third.requests == [.WriteFile("B_video_player_data", .Some("same"))]
+    let back = store_write(move third.attempted, a, .Some("same"))
+    assert back.requests.is_empty()
+    let disabled = store_write(move back.attempted, player_key(false, .Some("B")), .Some("same"))
+    assert disabled.requests.is_empty()
+    let reopened = store_write(Map.new<str, i32>(), a, .Some("same"))
+    assert reopened.requests == [.WriteFile("A_One_video_player_data", .Some("same"))]
+}
