@@ -188,6 +188,16 @@ At each query, `cues_at` returns positioned cues in input order, then joins the 
 
 Duration subtraction must fit a signed 64-bit integer. The original calculation can wrap on extreme timestamps. Blood reports overflow for those inputs.
 
+## Audio language filtering
+
+Call [filter_audio_language](../common/blood/audio_language.blood) before selecting from ordered audio groups. Pass the default locale's lowercase language code separately from the saved audio preference. The original skips filtering for other renderers and for two or fewer groups. Null groups count toward that limit.
+
+A saved choice uses the preference and maps the exact value `in` to `id`. An unsaved choice uses its own language. Match prefixes on individual tracks. If there are no matches, look for the label `original` anywhere in a normalized language string.
+
+Original keeps the same input, including holes. Selected gives source coordinates in traversal order so the caller can retain the same track objects. Unsupported sends the whole decision to Java when the reader cannot reproduce the required Unicode casing, including contextual Greek capital sigma.
+
+Remove the two audio_language files to undo this comparison. The original player still supplies preferences and applies the selection.
+
 ## Ordered audio groups
 
 Pass [select_audio_match](../common/blood/audio_match.blood) the groups after language filtering. Keep each candidate's original renderer coordinates and mark device exclusions as holes. Missing origin format means automatic selection.

@@ -1,0 +1,125 @@
+namespace number_seek
+
+priv fn language_group(language: str) -> Option<Vec<AudioLanguageSlot>> {
+    .Some([.Language(.Some(language.clone()))])
+}
+
+priv fn language_members(group_index: u64, track_indices: Vec<u64>) -> AudioLanguageGroup {
+    AudioLanguageGroup { group_index, track_indices: track_indices.clone() }
+}
+
+test "audio language keeps the input for non-audio origins and at most two groups" {
+    let groups = [language_group("fr"), .None, language_group("de-original")]
+    for count in 0u64..3u64 {
+        assert filter_audio_language(groups[0..count], .Some("fr"), true, .Audio, .Some("fr"), "en") is .Original
+    }
+    assert filter_audio_language(groups, .Some("fr"), true, .Other, .Some("fr"), "en") is .Original
+}
+
+test "audio language picks the saved preference or unsaved origin before the original marker" {
+    let groups = [language_group("en-us"), language_group("fr-fr"), language_group("de-original")]
+    let cases: Vec<(Option<str>, bool, Option<str>, u64)> = [
+        (.Some("en"), true, .Some("fr"), 1u64),
+        (.Some("en"), false, .Some("fr"), 0u64),
+        (.Some("en"), true, .Some(""), 2u64),
+        (.Some("en"), true, .None, 2u64),
+        (.None, false, .Some("fr"), 2u64),
+        (.Some(""), false, .Some("fr"), 2u64),
+        (.Some("en"), true, .Some("es"), 2u64)
+    ]
+    for (origin, saved, preference, group) in cases {
+        let result = filter_audio_language(groups, origin, saved, .Audio, preference, "en")
+        assert result is .Selected(selected) && selected == [language_members(group, [0])]
+    }
+}
+
+test "audio language skips holes and keeps member and group positions including duplicates" {
+    let groups: Vec<Option<Vec<AudioLanguageSlot>>> = [
+        .None, .Some([]),
+        .Some([.Hole, .MissingFormat, .Language(.None), .Language(.Some("de-original")),
+            .Language(.Some("FR-fr")), .Language(.Some("en")), .Language(.Some("frog")), .Language(.Some("fr"))]),
+        .Some([.Hole, .Language(.Some("fr")), .Language(.Some("fr"))]),
+        language_group("de-original")
+    ]
+    let result = filter_audio_language(groups, .None, true, .Audio, .Some("fr"), "en")
+    assert result is .Selected(selected) && selected == [language_members(2, [4, 6, 7]), language_members(3, [1, 2])]
+}
+
+test "audio language preserves identity without matches and returns a selection even when all match" {
+    let no_matches: Vec<Option<Vec<AudioLanguageSlot>>> = [
+        .None, .Some([.Hole, .MissingFormat, .Language(.None)]), language_group("fr")
+    ]
+    assert filter_audio_language(no_matches, .Some("en"), false, .Audio, .None, "en") is .Original
+    let all_match = [language_group("fr"), language_group("FR"), language_group("frog")]
+    let result = filter_audio_language(all_match, .None, true, .Audio, .Some("fr"), "en")
+    assert result is .Selected(selected) &&
+        selected == [language_members(0, [0]), language_members(1, [0]), language_members(2, [0])]
+}
+
+test "audio language repairs only an exact saved Indonesian preference before lowercasing" {
+    let groups = [language_group("id"), language_group("in-ID"), language_group("iw"), language_group("he")]
+    for (saved, language, group) in [(true, "in", 0u64), (true, "IN", 1u64), (true, "in-ID", 1u64),
+        (true, "iw", 2u64), (false, "in", 1u64)] {
+        let token: Option<str> = .Some(language.clone())
+        let result = filter_audio_language(groups, token, saved, .Audio, token, "en")
+        assert result is .Selected(selected) && selected == [language_members(group, [0])]
+    }
+}
+
+test "audio language uses locale for both prefix and original marker" {
+    let groups: Vec<Option<Vec<AudioLanguageSlot>>> = [
+        .Some([.Language(.Some("ID")), .Language(.Some("İD")), .Language(.Some("ıd")), .Language(.Some("id"))]),
+        language_group("x-ORIGINAL-y"), language_group("x-original-y")
+    ]
+    for locale in ["en", "tr", "az"] {
+        let expected: Vec<u64> = if locale == "en" { [0, 1, 3] } else { [1, 3] }
+        let result = filter_audio_language(groups, .None, true, .Audio, .Some("i"), locale)
+        assert result is .Selected(selected) && selected == [language_members(0, expected)]
+        let fallback = filter_audio_language(groups, .None, true, .Audio, .None, locale)
+        let markers: Vec<AudioLanguageGroup> = if locale == "en" {
+            [language_members(1, [0]), language_members(2, [0])]
+        } else {
+            [language_members(2, [0])]
+        }
+        assert fallback is .Selected(selected) && selected == markers
+    }
+}
+
+test "audio language uses full dotted I and does not canonically normalize accents" {
+    let groups = [language_group("İD"), language_group("İD"), language_group("ID"), language_group("id")]
+    for locale in ["en", "tr", "az"] {
+        let dotted = filter_audio_language(groups, .None, true, .Audio, .Some("id"), locale)
+        let expected: Vec<AudioLanguageGroup> = if locale == "en" {
+            [language_members(2, [0]), language_members(3, [0])]
+        } else {
+            [language_members(0, [0]), language_members(1, [0]), language_members(3, [0])]
+        }
+        assert dotted is .Selected(selected) && selected == expected
+    }
+    let accents = [language_group("É-fr"), language_group("É-fr"), language_group("eo-original")]
+    let result = filter_audio_language(accents, .None, true, .Audio, .Some("é"), "en")
+    assert result is .Selected(selected) && selected == [language_members(1, [0])]
+    let cyrillic = [language_group("Ёж"), language_group("еж"), language_group("Ёж")]
+    let folded = filter_audio_language(cyrillic, .None, true, .Audio, .Some("ёж"), "en")
+    assert folded is .Selected(selected) && selected == [language_members(0, [0]), language_members(1, [0])]
+}
+
+test "audio language handles combining marks in Turkic and Lithuanian casing" {
+    let turkic = [language_group("Ị̇D"), language_group("Í̇D"), language_group("ỊD")]
+    let dotted = filter_audio_language(turkic, .None, true, .Audio, .Some("ịd"), "tr")
+    assert dotted is .Selected(selected) && selected == [language_members(0, [0])]
+    let dotless = filter_audio_language(turkic, .None, true, .Audio, .Some("ı"), "az")
+    assert dotless is .Selected(selected) && selected == [language_members(1, [0]), language_members(2, [0])]
+    let lithuanian = [language_group("ÌD"), language_group("ÌD"), language_group("ìd"), language_group("ID")]
+    let result = filter_audio_language(lithuanian, .None, true, .Audio, .Some("i̇̀"), "lt")
+    assert result is .Selected(selected) && selected == [language_members(0, [0]), language_members(1, [0])]
+}
+
+test "audio language reports unsupported casing without returning a partial selection" {
+    let groups = [language_group("fr"), language_group("ΟΣ"), language_group("de-original")]
+    assert filter_audio_language(groups, .None, true, .Audio, .Some("fr"), "en") is .Unsupported
+    let plain = [language_group("fr"), language_group("en"), language_group("de-original")]
+    assert filter_audio_language(plain, .None, true, .Audio, .Some("ΟΣ"), "en") is .Unsupported
+    let result = filter_audio_language(plain, .Some("fr"), false, .Audio, .Some("ΟΣ"), "en")
+    assert result is .Selected(selected) && selected == [language_members(0, [0])]
+}
