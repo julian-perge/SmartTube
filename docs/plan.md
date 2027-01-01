@@ -1,6 +1,6 @@
 # Port SmartTube to Blood
 
-Deliver the full Blood app first on the Fire TV Stick AFTKA (kara), Fire OS 7 build PS7713.5443N, Android 9 API 28, with the 32-bit armeabi-v7a ABI. Check the model, build and ABI before comparing runs. Record any change separately.
+Deliver the full Blood app first on the Fire TV Stick AFTSSS (sheldonp), Fire OS 7 build PS7718.5828N, Android 9 API 28, with the 32-bit armeabi-v7a ABI. Check the model, build and ABI before comparing runs. Record any change separately.
 
 Use the pinned [source revision](https://github.com/julian-perge/SmartTube/tree/a4e27f4b4b3883a6a0ecb91528cf3b899584708a) and its SharedModules and MediaServiceCore revisions as the behavioral reference. An older installed app does not change the feature set. Keep APKs, recordings and personal data outside Git. The checkout must have no sibling overrides from [settings.gradle](../settings.gradle).
 
@@ -84,7 +84,7 @@ Build the [API 28 player](../tools/player/fire/) in a temporary workspace with t
 
 ## Browse card bounds
 
-Compare the first two fully visible cards in the settled left-to-right Browse row on AFTKA. The reference screen is 1920 by 1080 at 320 dpi. Measure the title, content and clip heights before zoom. The captured values are 92, 72 and 41 pixels. The model rejects other measurements and columns.
+Compare the first two fully visible cards in the settled left-to-right Browse row on AFTSSS. The reference screen is 1920 by 1080 at 320 dpi. Measure the title, content and clip heights before zoom. The captured values are 92, 72 and 41 pixels. The model rejects other measurements and columns.
 
 `GridFragmentHelper` distributes the spare row width across the cards. `BaseCardView` pivots the focus zoom about the main image. Use the compiled Leanback small zoom fraction when rounding each edge. Substituting a literal 1.10 moves the title top by one pixel. Check the image, clip strip, information field and both text rectangles in the focused and unfocused states. Leave text measurement, artwork, transitions and other layouts with the original renderer.
 
@@ -96,7 +96,7 @@ Left and Right move one card within a row. Up and Down from the first card requi
 
 ## Fire TV focus replay
 
-Start on the first card of the first row in the original F-Droid debug app on AFTKA, API 28, at 1920 by 1080 and 320 dpi. Save the initial UI hierarchy and one after each of Right, Left, Down and Up. Keep the captures private.
+Start on the first card of the first row in the original F-Droid debug app on AFTSSS, API 28, at 1920 by 1080 and 320 dpi. Save the initial UI hierarchy and one after each of Right, Left, Down and Up. Keep the captures private.
 
 Name them `ref-before.xml`, `ref-after.xml`, `ref-left.xml`, `ref-down.xml` and `ref-up.xml`. Run `tv replay-fire-focus DIR` on their directory. Expect `(0,0) (0,1) (0,0) (1,0) (0,0)`. Check the row under the outer list because two rows can put their first card at the same bounds.
 
@@ -319,7 +319,7 @@ Keep a missing left codec error separate from an empty selection. Android still 
 
 ## Fire TV AAC timestamps
 
-Use `aftka_aac_slice` for the measured 48 kHz stereo AAC-LC fixture on AFTKA. Supply the zero-based decoded packet index from the start of the clip, the Android output timestamp in microseconds and the decoded frame count. Each packet contains 1,024 interleaved PCM frames. The decoder has removed one priming packet but its first output timestamp is 21,333 microseconds. Do not subtract that delay again from a timeline that already starts at zero.
+Use `aftka_aac_slice` for the measured 48 kHz stereo AAC-LC fixture on AFTKA and AFTSSS. Supply the zero-based decoded packet index from the start of the clip, the Android output timestamp in microseconds and the decoded frame count. Each packet contains 1,024 interleaved PCM frames. The decoder has removed one priming packet but its first output timestamp is 21,333 microseconds. Do not subtract that delay again from a timeline that already starts at zero.
 
 The helper rounds to the nearest sample within one microsecond and checks packet order before calling `pcm_window`. At 30 seconds the first slice starts 256 frames into decoded packet 1,407. The full clip ends halfway through the last packet. Check the packet count and the final submitted length at the caller. Other timestamp conventions, partial packets and sink timing need separate checks.
 

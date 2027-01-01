@@ -2,7 +2,11 @@
 
 The [plan](plan.md) starts with SmartTube 33.07 at `a4e27f4b`. M0 and M1 are open. All production builds still use the original app.
 
-The first delivery target is the AFTKA Fire TV Stick on build PS7713.5443N, API 28, armeabi-v7a. The pinned source determines the features. Other configurations follow this milestone.
+The first delivery target is the AFTSSS Fire TV Stick on build PS7718.5828N, API 28, armeabi-v7a. The pinned source determines the features. Other configurations follow this milestone.
+
+Keep the earlier AFTKA results separate. On AFTSSS, the original F-Droid debug app and the layout probe matched all 60 card rectangles across five focus states. The probe used solid colors. Text, artwork and transitions remain open.
+
+On the same silent AVC clip, the instrumented original and the Blood diagnostic both consumed key 3 and requested 30,000 ms. The paused picture matched after Home. In a separate run, all 659 pictures from 34.1 seconds through the last frame had matching display receipts within the lateness limit. Combined audio and video still missed the opening deadline on two runs.
 
 | Check | Observation |
 | --- | --- |

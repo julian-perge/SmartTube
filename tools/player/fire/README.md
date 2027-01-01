@@ -1,6 +1,6 @@
 # Check timed video on the Fire TV Stick
 
-This diagnostic runs on the AFTKA with Fire OS build PS7713.5443N, API 28 and armeabi-v7a. It plays one generated silent video. Blood handles the keys and chooses when to release decoded pictures. The native host calls Android through the platform interfaces. The [original player](../) remains available.
+This diagnostic runs on the AFTSSS with Fire OS build PS7718.5828N, API 28 and armeabi-v7a. It plays one generated silent video. Blood handles the keys and chooses when to release decoded pictures. The native host calls Android through the platform interfaces. The [original player](../) remains available.
 
 ## Build a disposable APK
 
