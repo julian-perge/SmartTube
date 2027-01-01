@@ -50,7 +50,9 @@ Check that the compiled IDs agree with stable.txt. Look up the IDs for main_imag
 
 Confirm the device build, ABI, 1920 by 1080 display and 320 dpi before installation. Use the selected device serial for every command. Check `pm list packages -u` and stop if `local.blood.browse28` already exists. Install without replacement and compare the installed APK digest with the local build. Start `local.blood.browse28/android.app.NativeActivity`.
 
-Capture a screenshot and hierarchy at launch and after each move. Compare the image, clip, information field, title, content and outer bounds of each card with the corresponding original [focus replay](../../docs/plan.md#fire-tv-focus-replay). Record actual key edges and focus tokens from the Browse28 log. A successful trace alone cannot prove that Android drew the views.
+Use a separate AFTSSS reference set on PS7718.5828N. In the isolated SmartTube 33.07 F-Droid debug build at `a4e27f4b`, start on the first card in the first Browse row. Capture the settled hierarchy there and after Right, Left, Down and Up. Require one focused card in each capture. Its zero-based row and column must be (0,0), (0,1), (0,0), (1,0) and (0,0), in that order. Keep the older AFTKA captures separate.
+
+Capture a screenshot and hierarchy for each of the six probe states before Back. Match the two leftmost cards in the corresponding focused reference row by column. Compare the outer bounds and the rectangles for `main_image`, `clip_info`, `info_field`, `title_text` and `content_text` exactly. Require 60 matches for launch and the four moves. For the 12 additional matches after Home and reopen, reuse the original Down hierarchy and require the probe picture to match its own Down picture. This checks probe restoration only. The original app's Home behavior needs a separate comparison. Record key edges and focus tokens from the Browse28 log.
 
 | Input | Token | Expected change |
 | --- | ---: | --- |
