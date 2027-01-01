@@ -319,7 +319,7 @@ Keep a missing left codec error separate from an empty selection. Android still 
 
 ## Fire TV AAC timestamps
 
-Use `aftka_aac_slice` for the measured 48 kHz stereo AAC-LC fixture on AFTKA and AFTSSS. Supply the zero-based decoded packet index from the start of the clip, the Android output timestamp in microseconds and the decoded frame count. Each packet contains 1,024 interleaved PCM frames. The decoder has removed one priming packet but its first output timestamp is 21,333 microseconds. Do not subtract that delay again from a timeline that already starts at zero.
+Use `aftka_aac_slice` for the measured 48 kHz stereo AAC-LC fixture on AFTKA and AFTSSS. Supply the zero-based decoded packet index from the start of the clip, the Android output timestamp in microseconds and the decoded frame count. Each packet contains 1,024 interleaved PCM frames. The AFTKA decoder removed one priming packet and reported a first output timestamp of 21,333 microseconds. The AFTSSS run accepted the same mapping within the one-microsecond tolerance. Do not subtract that delay again from a timeline that already starts at zero.
 
 The helper rounds to the nearest sample within one microsecond and checks packet order before calling `pcm_window`. At 30 seconds the first slice starts 256 frames into decoded packet 1,407. The full clip ends halfway through the last packet. Check the packet count and the final submitted length at the caller. Other timestamp conventions, partial packets and sink timing need separate checks.
 
