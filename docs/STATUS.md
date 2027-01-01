@@ -2,8 +2,11 @@
 
 The [plan](plan.md) starts with SmartTube 33.07 at `a4e27f4b`. M0 and M1 are open. All production builds still use the original app.
 
+The first delivery target is the AFTKA Fire TV Stick on build PS7713.5443N, API 28, armeabi-v7a. The pinned source determines the features. Other configurations follow this milestone.
+
 | Check | Observation |
 | --- | --- |
+| Fire TV standalone diagnostic at `eae564f4` | On a locally generated silent 100-second AVC clip, key 3 requested 30,000 ms during pause and playback. The first released frame was at 30 seconds. The paused image showed frame 300 and matched after Home. Playing resumed at 33 seconds. Disabled seeking ignored both edges. The clip differed from the earlier emulator fixture. The full app, frame pacing, audio and network playback remain open. |
 | [Original package matrix](plan.md#check-all-24-apks) | JDK 17 produced 24 APKs. Each of the six x86 splits contains four native libraries. Beta and stable universals contain both ARM ABIs. F-Droid universals also contain x86. The local release builds were unsigned. |
 | Original bytecode | Beta and stable contain four DEX files per APK. F-Droid contains 20 in debug and three in release. All four APKs in each build share the same DEX hashes. |
 | Original `PlayerUIControllerTest.numberKeySeekConsumesEvent` | One test passed on JDK 11. On JDK 17, Robolectric 4.6.1 failed during teardown with unsupported class file major version 61. |
