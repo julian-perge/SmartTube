@@ -84,7 +84,9 @@ Build the [API 28 player](../tools/player/fire/) in a temporary workspace with t
 
 ## Home row selection
 
-`common/blood/browse_rows.blood` builds presentation and focus rows from the same ordered Home groups. The caller supplies nonnegative group positions, visibility, eligibility, duplicate keys and display values. In Home group zero, `VideoGroup.isWatchedSuggestion` removes videos watched exactly 10 percent or more than 95 percent. Later groups retain them. The first eligible copy keeps its original source position and artwork.
+`common/blood/browse_rows.blood` builds presentation and focus rows from the same ordered Home groups. The caller supplies nonnegative group positions, visibility, eligibility, duplicate keys and display values. In Home group zero, `VideoGroup.isWatchedSuggestion` removes videos when the service reports exactly 10 percent or more than 95 percent watched. Later groups retain them. The first eligible copy keeps its original source position and artwork.
+
+When service progress is -1, the caller can supply a separate display percentage from local playback state. A card with 96 percent restored locally stays visible in group zero. The caller owns the state lookup and duration calculation.
 
 A null group title falls back to the section title. An empty result uses the localized Suggestions label. The projection defers rows whose first eight retained cards are all Shorts, or whose entire shorter list consists of Shorts. It rejects ambiguous handles. Service classification, group merging, measured binding and Android navigation remain separate.
 

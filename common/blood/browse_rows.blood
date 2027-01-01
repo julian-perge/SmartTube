@@ -23,6 +23,7 @@ pub struct BrowseHomeVideo {
     pub card_artwork: Option<str>
     pub background_artwork: Option<str>
     pub percent_watched: f32
+    pub resolved_display_progress: Option<f32>
     pub has_new_content: bool
     pub is_live: bool
     pub is_shorts: bool
@@ -65,12 +66,15 @@ priv fn browse_row_title(title: Option<str>, section: Option<str>, suggestions: 
 }
 
 priv fn browse_presentation_card(video: BrowseHomeVideo, preview_mode: i32) -> BrowsePresentationCard {
+    let display_progress = if video.percent_watched == -1.0 {
+        video.resolved_display_progress ?? video.percent_watched
+    } else { video.percent_watched }
     BrowsePresentationCard {
         id: video.id, source_position: video.source_position,
         title: video.title.clone(), subtitle: video.subtitle.clone(),
         card_artwork: video.card_artwork.clone(), background_artwork: video.background_artwork.clone(),
         overlay: CardOverlayInput {
-            percent_watched: video.percent_watched, has_new_content: video.has_new_content,
+            percent_watched: display_progress, has_new_content: video.has_new_content,
             is_live: video.is_live, is_shorts: video.is_shorts, is_upcoming: video.is_upcoming,
             custom_badge: video.badge.clone(), preview_mode: preview_mode,
         },
