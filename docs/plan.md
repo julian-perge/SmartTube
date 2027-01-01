@@ -401,6 +401,8 @@ The original player still validates samples and selects the playback position. R
 
 Use `AacOutput` for the original player path with a 48 kHz stereo AAC-LC track, 1,024 frames of delay, zero padding and one signed 16-bit PCM output per packet. Queue the input timestamps and mark decode-only inputs. A matching output is discarded before reaching the sink. Recreate the model on a fresh configuration. Use `flush_for_seek` to clear queued timestamps and reset the counters when seeking in the same stream.
 
+The model holds at most 64 pending decode-only timestamps. Java can retain a 65th. Check every `queue_input` result. A false result leaves the input untracked. Never pass its output to `receive`. If the codec already has the packet, abort the run and discard both states. Otherwise, for a full queue, drain a matching output before retrying the same input. A timestamp outside the supported range fails the run even with an empty queue.
+
 On AFTSSS the initial buffer at zero lost all 1,024 frames to priming. After a seek to 30 seconds the original player skipped the output at 29,994,666 microseconds. The first accepted output at 30,016,000 microseconds wrote all 1,024 frames without trimming. The Android extractor fixture below removes priming before this step and measures a different path.
 
 The caller supplies timestamps, decoded frame counts and queue flags. The model assumes complete writes. The original player still performs decoding, buffer retries and hardware playback.

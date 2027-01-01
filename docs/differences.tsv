@@ -1,4 +1,5 @@
 scenario	variant	abi	api	reference	observed	reason	evidence
+65 pending decode-only timestamps	AAC output model	host	offline	Java discards the matching 65th output	Blood rejects the 65th input before tracking it	The model bounds the queue at 64 entries. Abort if the codec already accepted a rejected input.	plan.md#aac-output-after-seeking
 Rapid consecutive launches on AFTSSS	Intent probe	armeabi-v7a	28	Splash processes a new intent through onNewIntent	A then B produced one dispatch for A	The public NativeActivity resume snapshot still held the first action	plan.md#fire-tv-intent-delivery
 First picture with static audio on AFTSSS	Combined diagnostic	armeabi-v7a	28	Dispatch at most 16666667 ns late	The first dispatch checks missed the limit with delays of 24166294 and 26643731 ns	Cause unresolved	STATUS.md
 Distinct subtitle codec strings containing non-ASCII text	Original selector and offline matcher	host	JDK 11	Java shortens the codec names	UnsupportedSubtitleCodec	The offline matcher defers unequal non-ASCII codec strings	plan.md#subtitle-group-selection
