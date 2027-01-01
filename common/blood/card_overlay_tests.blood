@@ -1,0 +1,88 @@
+namespace number_seek
+
+priv fn card_input() -> CardOverlayInput {
+    CardOverlayInput {
+        percent_watched: 0.0, has_new_content: false, is_live: false, is_shorts: false,
+        is_upcoming: false, custom_badge: .None, preview_mode: 0,
+    }
+}
+
+priv fn card_resources() -> CardOverlayResources {
+    CardOverlayResources {
+        new_badge: "New", live_badge: "Live", uppercase_shorts: "KISA VİDEOLAR",
+        dark_red: -65536, black: -16777216,
+    }
+}
+
+test "Card progress uses Java float rounding and counts any positive fraction below one" {
+    let cases: Vec<(u32, i32)> = [
+        (0x00000000, 0), (0x80000000, 0), (0x00000001, 1), (0x3f7fffff, 1),
+        (0x3fbfffff, 1), (0x3fc00000, 2), (0x3fc00001, 2),
+        (0xbfbfffff, -1), (0xbfc00000, -1), (0xbfc00001, -2),
+        (0xbeffffff, 0), (0xbf000000, 0), (0xbf000001, -1),
+        (0x4affffff, 8388608), (0x4b000001, 8388609),
+        (0x4effffff, 2147483520), (0x4f000000, std.i32.MAX), (0xcf000000, std.i32.MIN),
+        (0x7f800000, std.i32.MAX), (0xff800000, std.i32.MIN), (0x7fc00000, 0),
+    ]
+    for (bits, expected) in cases {
+        assert card_rounded_progress(std.f32.from_bits(bits)) == expected
+    }
+}
+
+test "Card badge precedence and preview commands follow bind order" {
+    let input = card_input()
+    let resources = card_resources()
+    let views = CardOverlayViews { badge_enabled: true, has_badge: true, has_progress: true }
+    input.percent_watched = 0.25
+    input.has_new_content = true
+    input.is_live = true
+    input.is_shorts = true
+    input.custom_badge = .Some("custom")
+    input.preview_mode = 1
+    let expected: Vec<CardOverlayCommand> = [
+        .SetProgress(1), .ShowProgress(true), .SetBadgeText("New"), .ShowBadge(true),
+        .SetBadgeColor(resources.dark_red), .SetPreview, .SetMute(true),
+    ]
+    assert bind_card_overlay(input, resources, views) == expected
+
+    input.has_new_content = false
+    assert bind_card_overlay(input, resources, views)[2] == .SetBadgeText("Live")
+    input.is_live = false
+    input.preview_mode = -1
+    let shorts = bind_card_overlay(input, resources, views)
+    assert shorts[2] == .SetBadgeText("KISA VİDEOLAR")
+    assert shorts[4] == .SetBadgeColor(resources.black)
+    assert shorts[6] == .SetMute(false)
+    input.is_shorts = false
+    input.is_upcoming = true
+    let custom = bind_card_overlay(input, resources, views)
+    assert custom[2] == .SetBadgeText("custom")
+    assert custom[4] == .SetBadgeColor(resources.dark_red)
+}
+
+test "Rebinding hides without replacing values and treats an empty badge as visible" {
+    let input = card_input()
+    let resources = card_resources()
+    let views = CardOverlayViews { badge_enabled: true, has_badge: true, has_progress: true }
+    input.custom_badge = .Some("")
+    let empty: Vec<CardOverlayCommand> = [
+        .ShowProgress(false), .SetBadgeText(""), .ShowBadge(true), .SetBadgeColor(resources.black),
+    ]
+    assert bind_card_overlay(input, resources, views) == empty
+    input.custom_badge = .None
+    let hidden: Vec<CardOverlayCommand> = [.ShowProgress(false), .ShowBadge(false), .SetBadgeColor(resources.black)]
+    assert bind_card_overlay(input, resources, views) == hidden
+}
+
+test "A disabled badge still receives color and missing views receive no commands" {
+    let input = card_input()
+    let resources = card_resources()
+    let views = CardOverlayViews { badge_enabled: false, has_badge: true, has_progress: false }
+    input.has_new_content = true
+    input.percent_watched = 60.0
+    let disabled: Vec<CardOverlayCommand> = [.SetBadgeColor(resources.dark_red)]
+    assert bind_card_overlay(input, resources, views) == disabled
+    views.has_badge = false
+    views.badge_enabled = true
+    assert bind_card_overlay(input, resources, views).is_empty()
+}

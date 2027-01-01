@@ -82,6 +82,12 @@ Build the [API 28 player](../tools/player/fire/) in a temporary workspace with t
 3. Build the [standalone ARM64 player](../tools/player/) and compare the installed players on the same silent H.264 clip. Keep an instrumented original separate from the unmodified package. Capture the measured duration, key consumption, requested seek, playback position and subsequent frames. Removing the diagnostic and its CI step leaves SmartTube's links and player untouched.
 4. Run `blood test` in [common/blood](../common/blood/) to check the first playback decision. The package has no production callers. Removing it and its workflow step leaves the original handler intact.
 
+## Video card overlays
+
+[Video card overlays](../common/blood/card_overlay.blood) returns ordered progress, badge and preview commands for each bind. Positive progress below one percent appears as one percent. Hiding progress or a badge leaves its previous value in the recycled view.
+
+New content takes precedence over live and Shorts labels. Upcoming videos also use the highlighted badge color. The host supplies localized strings, resolved colors and the video for preview.
+
 ## Browse focus movement
 
 Use [move_browse_focus](../common/blood/browse_focus.blood) for ordered, loaded rows of focusable cards in a left-to-right layout. Supply the current row and column with stable row and card IDs. If either ID has changed, refresh the selection before moving.

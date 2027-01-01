@@ -1,0 +1,75 @@
+namespace number_seek
+
+pub struct CardOverlayInput {
+    pub percent_watched: f32
+    pub has_new_content: bool
+    pub is_live: bool
+    pub is_shorts: bool
+    pub is_upcoming: bool
+    pub custom_badge: Option<str>
+    pub preview_mode: i32
+}
+
+pub struct CardOverlayResources {
+    pub new_badge: str
+    pub live_badge: str
+    pub uppercase_shorts: str
+    pub dark_red: i32
+    pub black: i32
+}
+
+@derive(Copy)
+pub struct CardOverlayViews {
+    pub badge_enabled: bool
+    pub has_badge: bool
+    pub has_progress: bool
+}
+
+@derive(Eq)
+pub enum CardOverlayCommand {
+    SetProgress(i32),
+    ShowProgress(bool),
+    SetBadgeText(str),
+    ShowBadge(bool),
+    SetBadgeColor(i32),
+    SetPreview,
+    SetMute(bool),
+}
+
+priv fn card_rounded_progress(percent: f32) -> i32 {
+    if percent > 0.0 && percent < 1.0 { return 1 }
+    std.f64.floor(percent.to_f64() + 0.5).to_i32_sat()
+}
+
+pub fn bind_card_overlay(input: CardOverlayInput, resources: CardOverlayResources,
+    views: CardOverlayViews) -> Vec<CardOverlayCommand> {
+    let commands: Vec<CardOverlayCommand> = Vec.with_capacity(7)
+    if views.has_progress {
+        let progress = card_rounded_progress(input.percent_watched)
+        if progress > 0 {
+            commands.push(.SetProgress(progress))
+        }
+        commands.push(.ShowProgress(progress > 0))
+    }
+    if views.has_badge {
+        if views.badge_enabled {
+            let text = if input.has_new_content { Option.Some(resources.new_badge.clone()) }
+                else if input.is_live { Option.Some(resources.live_badge.clone()) }
+                else if input.is_shorts { Option.Some(resources.uppercase_shorts.clone()) }
+                else { input.custom_badge.clone() }
+            if text is .Some(value) {
+                commands.push(.SetBadgeText(value))
+                commands.push(.ShowBadge(true))
+            } else {
+                commands.push(.ShowBadge(false))
+            }
+        }
+        let highlighted = input.has_new_content || input.is_live || input.is_upcoming
+        commands.push(.SetBadgeColor(if highlighted { resources.dark_red } else { resources.black }))
+    }
+    if input.preview_mode != 0 {
+        commands.push(.SetPreview)
+        commands.push(.SetMute(input.preview_mode == 1))
+    }
+    commands
+}
