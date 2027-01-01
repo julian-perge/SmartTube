@@ -150,6 +150,12 @@ Call `dispatch` with the current time in milliseconds. A due request captures th
 
 The snapshot owns its key, the loaded record and the current speed settings. Its named entries have no serialization order. Keep the unnamed entry distinct from both an empty name and the literal name `null`. Java still serializes and saves the profile. To roll back the comparison, remove the profile and its tests and restore the previous queue.
 
+## Search sections
+
+[search_sections](../common/search/sections.blood) reads the supplied TV search response in source order. Missing or null contents yield no list. Empty contents yield an empty list. A missing shelf still occupies its position. The first available horizontal, expanded or grid list wins, even when empty. Only horizontal continuations supply the page marker.
+
+The original public group kept source positions 0, 2 and 4 from a five-item shelf. The raw selector keeps all five positions, including the null slot and a fully watched item. Keep preferences, filtering, first-section access and live requests in the original app. Remove both sections files to undo the selector.
+
 ## Search titles
 
 For inputs the original Gson converter accepts, read `simpleText`, `content`, run `text` and `emojiId` as strings. Keep the original spelling of numbers such as `-0` and `1e+02`. Render booleans as `true` or `false`. A present empty string still wins over the next source.
