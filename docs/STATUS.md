@@ -54,6 +54,7 @@ The first delivery target is the AFTKA Fire TV Stick on build PS7713.5443N, API 
 | [Numbers and booleans in titles](plan.md#search-titles) | The original converter turned these values into strings. The selectors now preserve number spelling and lowercase booleans. Rejection of malformed responses and oversized numbers remains open. |
 | [Plain WebVTT documents](plan.md#plain-webvtt-documents) | The reader matched 17 of 21 original document fixtures. It deferred one positioned cue document and three inputs that raised Java exceptions. The original app still decodes subtitles. |
 | [WebVTT timeline](plan.md#webvtt-timeline) | Six decoded cue sequences matched 44 event times and 41 queries from the original timeline. The comparison includes duplicate times, a backward seek and the ten-second cap. It excludes decoding and drawing. |
+| [Sound off](plan.md#sound-off) | The controller matched 900 Java traces with stand-ins for player and settings access. Android audio and persistence remain open. |
 | [Audio delay clock](plan.md#audio-delay-clock) | The offline model selects the renderer and offsets a supplied position. The original still owns playback and the audio sink. |
 | [Audio language filtering](plan.md#audio-language-filtering) | Blood returns original group and track positions for language matches. Unsupported casing still requires the original filter. |
 | [Ordered audio groups](plan.md#ordered-audio-groups) | Blood selects among supplied audio groups and returns the original renderer coordinates. The caller supplies the filtered groups. |

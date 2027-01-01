@@ -247,6 +247,12 @@ At each query, `cues_at` returns positioned cues in input order, then joins the 
 
 Duration subtraction must fit a signed 64-bit integer. The original calculation can wrap on extreme timestamps. Blood reports overflow for those inputs.
 
+## Sound off
+
+[Sound off](../common/blood/sound_off.blood) caches the current audio format on each mute. Unmuting uses the cached format, which can be absent. The controller updates the player first, then the saved setting and finally the button. The host supplies format identities and handles persistence.
+
+On refresh, a missing player or initial format leaves the button alone. A default format or zero volume lights the button. If a required receiver disappears during a call, the model reports the failure and preserves earlier effects.
+
 ## Audio delay clock
 
 [Select the renderer](../common/blood/audio_delay.blood) from the saved delay in milliseconds, its enable flag and the audio sync fix request. The original factory chooses the custom renderer for an enabled nonzero delay or a requested sync fix. A disabled delay contributes zero even when the fix selects that renderer.
