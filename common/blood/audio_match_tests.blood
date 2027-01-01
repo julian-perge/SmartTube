@@ -1,0 +1,130 @@
+namespace number_seek
+
+priv fn match_format(id: Option<str>, codec: str, bitrate: i32) -> Option<AudioFormat> {
+    .Some(AudioFormat { id: id.clone(), language: .None, codec: .Some(codec.clone()), bitrate, drc: false, vb: false })
+}
+
+priv fn match_location(group: i32, track: i32) -> Option<AudioTrackLocation> {
+    .Some(AudioTrackLocation { group_index: group, track_index: track })
+}
+
+priv fn match_track(group: i32, track: i32, move format: Option<AudioFormat>) -> Option<AudioMatchTrack> {
+    .Some(AudioMatchTrack { location: AudioTrackLocation { group_index: group, track_index: track }, format })
+}
+
+test "audio match falls back to the first visited track across holes" {
+    let origin = match_format(.Some("origin"), "opus", 100000)
+    for (first, second) in [(110000i32, 120000i32), (120000, 110000)] {
+        let groups: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [.None, .Some([]), .Some([.None,
+            match_track(8, 17, match_format(.Some("a"), "opus", first)),
+            match_track(8, 3, match_format(.Some("b"), "opus", second))])]
+        assert select_audio_match(origin, groups, .Default, false)? == match_location(8, 17)
+        assert select_audio_match(.None, groups, .Default, false)? == .None
+    }
+    let groups: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [.None, .Some([]), .Some([.None])]
+    assert select_audio_match(origin, groups, .Default, false)? == .None
+    let no_format: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [.Some([match_track(9, 4, .None),
+        match_track(8, 3, match_format(.Some("b"), "opus", 120000))])]
+    assert select_audio_match(origin, no_format, .Default, false)? == match_location(9, 4)
+}
+
+test "audio match keeps voice boost for fallback but skips its ordinary bounds" {
+    let origin = match_format(.Some("a"), "opus", 100000)
+    for (bitrate, expected) in [(120000i32, 0i32), (80000, 1)] {
+        let groups: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [.Some([match_track(0, 0, match_format(.Some("bvb"), "opus", 90000)),
+            match_track(0, 1, match_format(.Some("b"), "opus", bitrate))])]
+        assert select_audio_match(origin, groups, .Default, false)? == match_location(0, expected)
+    }
+    let vb_exact: Option<AudioFormat> = .Some(AudioFormat { id: .Some("a"), language: .None, codec: .Some("opus"),
+        bitrate: 100000, drc: false, vb: true })
+    let groups: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [.Some([match_track(0, 0, move vb_exact),
+        match_track(0, 1, match_format(.Some("a"), "opus", 100000))])]
+    assert select_audio_match(origin, groups, .Default, false)? == match_location(0, 1)
+}
+
+test "audio match applies DRC at ties and returns the first exact ID and bitrate" {
+    for (id, expected) in [("a", 0i32), ("adrc", 1)] {
+        let origin = match_format(.Some(id.clone()), "opus", 100000)
+        let groups: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [.Some([match_track(0, 0, match_format(.Some("b"), "opus", 80000)),
+            match_track(0, 1, match_format(.Some("cdrc"), "opus", 90000))])]
+        assert select_audio_match(origin, groups, .Default, false)? == match_location(0, expected)
+    }
+    let origin = match_format(.Some("a"), "opus", 100000)
+    for (first, expected) in [(100000i32, 0i32), (99999, 1)] {
+        let drc: Option<AudioFormat> = .Some(AudioFormat { id: .Some("a"), language: .None, codec: .Some("opus"),
+            bitrate: first, drc: true, vb: false })
+        let groups: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [.Some([match_track(0, 0, move drc), match_track(0, 1, match_format(.Some("a"), "opus", 100000))]),
+            .Some([match_track(1, 0, match_format(.Some("a"), "opus", 100000))])]
+        assert select_audio_match(origin, groups, .Default, false)? == match_location(0, expected)
+    }
+}
+
+test "audio match restores the previous codec across groups" {
+    let origin = match_format(.Some("a"), "opus", 100000)
+    let together: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [.Some([match_track(3, 1, match_format(.Some("b"), "opus", 80000)),
+        match_track(4, 2, match_format(.Some("b"), "ac-3", 90000))])]
+    let split: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [.Some([match_track(3, 1, match_format(.Some("b"), "opus", 80000))]),
+        .Some([match_track(4, 2, match_format(.Some("b"), "ac-3", 90000))])]
+    assert select_audio_match(origin, together, .Default, false)? == match_location(4, 2)
+    assert select_audio_match(origin, split, .Default, false)? == match_location(3, 1)
+
+    let same_codec: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [.Some([match_track(3, 1, match_format(.Some("b"), "opus", 80000))]),
+        .Some([match_track(4, 2, match_format(.Some("b"), "opus", 90000))])]
+    assert select_audio_match(origin, same_codec, .Default, false)? == match_location(3, 1)
+}
+
+test "audio match honors the default stereo ceiling and emergency fallback" {
+    let preset = match_format(.None, "ac-3", -1)
+    for (bitrate, expected) in [(384000i32, 0i32), (300000, 1)] {
+        let groups: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [.Some([match_track(0, 0, match_format(.Some("b"), "opus", 160000)),
+            match_track(0, 1, match_format(.Some("c"), "ac-3", bitrate))])]
+        assert select_audio_match(preset, groups, .Default, false)? == match_location(0, expected)
+    }
+    let groups: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [.Some([match_track(0, 0, match_format(.Some("c"), "ac-3", 384000))])]
+    assert select_audio_match(preset, groups, .Default, false)? == match_location(0, 0)
+}
+
+test "audio match compares the candidate against the winner in that order" {
+    let origin = match_format(.Some("a"), "opus", 200000)
+    for (first, second, expected) in [(100000i32, 80000i32, 0i32), (80000, 100000, 1)] {
+        let groups: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [
+            .Some([match_track(0, 0, match_format(.Some("b"), "opus", first)),
+                match_track(0, 1, match_format(.Some("c"), "opus", second))])]
+        assert select_audio_match(origin, groups, .Default, false)? == match_location(0, expected)
+    }
+}
+
+test "audio match checks voice boost and DRC independently at a tie" {
+    let origin = match_format(.Some("avb"), "opus", 100000)
+    let vb_first: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [
+        .Some([match_track(0, 0, match_format(.Some("bvb"), "opus", 80000)),
+            match_track(0, 1, match_format(.Some("c"), "opus", 90000))])]
+    assert select_audio_match(origin, vb_first, .Default, false)? == match_location(0, 0)
+    let drc_first: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [
+        .Some([match_track(0, 0, match_format(.Some("bdrc"), "opus", 80000)),
+            match_track(0, 1, match_format(.Some("c"), "opus", 90000))])]
+    assert select_audio_match(origin, drc_first, .Default, false)? == match_location(0, 1)
+}
+
+test "audio match applies codec weights and the caller's codec locale" {
+    let origin = match_format(.Some("a"), "opus", 100000)
+    let weighted: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [.Some([match_track(0, 0, match_format(.Some("b"), "VP09.01", 80000)),
+        match_track(0, 1, match_format(.Some("b"), "AVC1.01", 90000))])]
+    assert select_audio_match(origin, weighted, .Default, false)? == match_location(0, 0)
+    assert select_audio_match(origin, weighted, .Default, true)? == match_location(0, 1)
+    let vorbis = match_format(.Some("a"), "VORBIS", 100000)
+    let variants: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [
+        .Some([match_track(0, 0, match_format(.Some("b"), "vorbis.1", 80000))]),
+        .Some([match_track(1, 0, match_format(.Some("b"), "opus", 90000))])]
+    assert select_audio_match(vorbis, variants, .Default, false)? == match_location(0, 0)
+    assert select_audio_match(vorbis, variants, .Turkish, false)? == match_location(1, 0)
+}
+
+test "audio match defers distinct non ASCII names when codec equality is needed" {
+    let origin = match_format(.Some("a"), "XÄ", 100000)
+    let compared: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [.Some([match_track(0, 0, match_format(.Some("b"), "xä", 80000))])]
+    let unsupported = try { select_audio_match(origin, compared, .Default, false)? }
+    assert unsupported.is_err()
+    let exact: Vec<Option<Vec<Option<AudioMatchTrack>>>> = [.Some([match_track(0, 0, match_format(.Some("a"), "xä", 100000))])]
+    assert select_audio_match(origin, exact, .Default, false)? == match_location(0, 0)
+}

@@ -1,0 +1,96 @@
+namespace number_seek
+
+@derive(Copy, Eq)
+pub struct AudioTrackLocation {
+    pub group_index: i32
+    pub track_index: i32
+}
+
+pub struct AudioMatchTrack {
+    pub location: AudioTrackLocation
+    pub format: Option<AudioFormat>
+}
+
+priv fn match_codec_equals(left: Option<AudioFormat>, right: Option<AudioFormat>,
+    locale: VideoCodecLocale) -> bool fails { UnsupportedAudioCodec } {
+    let .Some(a) = left else { return false }
+    let .Some(b) = right else { return false }
+    audio_codec_equals(a, b, locale)?
+}
+
+priv fn match_codec_weight(format: Option<AudioFormat>, preferences: VideoPreferences) -> i32 {
+    let .Some(audio) = format else { return 0 }
+    let .Some(codec) = audio.codec else { return 0 }
+    video_codec_weight(.Some(VideoFormat {
+        id: .None, width: -1, height: -1, fps: -1.0, codec: .Some(codec.clone()), bitrate: -1
+    }), preferences)
+}
+
+priv fn match_flags(origin: AudioFormat, winner: Option<AudioFormat>, candidate: AudioFormat) -> bool {
+    let drc = audio_is_drc(candidate)
+    let vb = audio_is_vb(candidate)
+    let winner_drc = winner is .Some(current) && audio_is_drc(current)
+    let winner_vb = winner is .Some(current) && audio_is_vb(current)
+    (drc == audio_is_drc(origin) || drc == winner_drc) &&
+        (vb == audio_is_vb(origin) || vb == winner_vb)
+}
+
+priv fn match_candidate(origin: Option<AudioFormat>, winner: Option<AudioFormat>,
+    candidate: Option<AudioFormat>, locale: VideoCodecLocale, preferences: VideoPreferences)
+    -> bool fails { UnsupportedAudioCodec } {
+    let comparison = compare_audio(candidate, winner, locale)?
+    if comparison == 0 && origin is .Some(wanted) && candidate is .Some(next) && match_flags(wanted, winner, next) {
+        if match_codec_equals(candidate, origin, locale)? { return true }
+        if match_codec_equals(winner, origin, locale)? { return false }
+    } else if comparison <= 0 {
+        return false
+    }
+    match_codec_weight(winner, preferences) <= match_codec_weight(candidate, preferences)
+}
+
+priv fn match_keep_previous(origin: Option<AudioFormat>, previous: Option<AudioFormat>,
+    winner: Option<AudioFormat>, locale: VideoCodecLocale, preferences: VideoPreferences)
+    -> bool fails { UnsupportedAudioCodec } {
+    if match_codec_equals(winner, origin, locale)? {
+        return match_codec_equals(previous, origin, locale)? && compare_audio(previous, winner, locale)? > 0
+    }
+    if match_codec_equals(previous, origin, locale)? { return true }
+    compare_audio(previous, winner, locale)? == 0 &&
+        match_codec_weight(previous, preferences) > match_codec_weight(winner, preferences)
+}
+
+priv fn match_result(location: AudioTrackLocation, fallback: Option<AudioTrackLocation>) -> Option<AudioTrackLocation> {
+    if location.group_index == -1 && location.track_index == -1 { fallback } else { .Some(location) }
+}
+
+pub fn select_audio_match(origin: Option<AudioFormat>, groups: [Option<Vec<Option<AudioMatchTrack>>>],
+    locale: VideoCodecLocale, prefer_avc_over_vp9: bool) -> Option<AudioTrackLocation>
+    fails { UnsupportedAudioCodec } {
+    let .Some(wanted) = origin else { return .None }
+    let preferences = VideoPreferences { alternate_presets: false, prefer_avc_over_vp9 }
+    let winner = AudioMatchTrack {
+        location: AudioTrackLocation { group_index: -1, track_index: -1 }, format: .None
+    }
+    let fallback: Option<AudioTrackLocation> = .None
+
+    for group in groups {
+        let .Some(tracks) = group else { continue }
+        let previous = winner.clone()
+        for track in tracks {
+            let .Some(candidate) = track else { continue }
+            if fallback.is_none() { fallback = .Some(candidate.location) }
+            let bounds = audio_bounds(origin, candidate.format)
+            if bounds is .Outside { continue }
+            if bounds is .Exact && candidate.format is .Some(format) && format.bitrate == wanted.bitrate {
+                return match_result(candidate.location, fallback)
+            }
+            if match_candidate(origin, winner.format, candidate.format, locale, preferences)? {
+                winner = candidate.clone()
+            }
+        }
+        if match_keep_previous(origin, previous.format, winner.format, locale, preferences)? {
+            winner = previous.clone()
+        }
+    }
+    match_result(winner.location, fallback)
+}
