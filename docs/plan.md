@@ -379,6 +379,12 @@ The manager can restore the previous winner at a group boundary. Flattening grou
 
 Keep a missing left codec error separate from an empty selection. Android still builds the groups, checks the device, applies overrides and starts playback. Removing both video_match files leaves the pair comparisons available.
 
+## PCM playback head
+
+For API 28 stereo PCM at 48 kHz, pass each raw 32-bit playback head reading, play state and elapsed time in milliseconds to `PcmHead`. A zero while playing after a positive reading starts the stall timer. An incomplete write reaches the flush boundary at 200 ms if the sink has written frames. The sink owns the flush and release.
+
+After stopping a track, estimate advancement from elapsed time and stop at the number of frames written. Pass the sink state to `is_ended`. An uninitialized sink has ended. An active sink can drain a track for replacement without ending the stream. Once the sink handles the end of the stream, it has ended when no frames remain. Reset the tracker when attaching a replacement track. The original sink still reads the hardware and handles callbacks.
+
 ## PCM playback position
 
 Create a [PcmPosition](../exoplayer-amzn-2.10.6/blood/pcm_position.blood) for the first API 28 linear PCM track at normal speed. Supply the sample rate, buffer size in frames and whether the platform can report latency. Pass the sampling and position clocks separately. The head readings are already in microseconds. The fallback can use a different observation.
