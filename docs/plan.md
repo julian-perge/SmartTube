@@ -379,6 +379,14 @@ A stale sample can change the stored timestamp without making it available for p
 
 The original player still validates samples and selects the playback position. Removing the poller and its tests leaves those paths unchanged.
 
+## AAC output after seeking
+
+Use `AacOutput` for the original player path with a 48 kHz stereo AAC-LC track, 1,024 frames of delay, zero padding and one signed 16-bit PCM output per packet. Queue the input timestamps and mark decode-only inputs. A matching output is discarded before reaching the sink. Recreate the model on a fresh configuration. Use `flush_for_seek` to clear queued timestamps and reset the counters when seeking in the same stream.
+
+On AFTSSS the initial buffer at zero lost all 1,024 frames to priming. After a seek to 30 seconds the original player skipped the output at 29,994,666 microseconds. The first accepted output at 30,016,000 microseconds wrote all 1,024 frames without trimming. The Android extractor fixture below removes priming before this step and measures a different path.
+
+The caller supplies timestamps, decoded frame counts and queue flags. The model assumes complete writes. The original player still performs decoding, buffer retries and hardware playback.
+
 ## Fire TV AAC timestamps
 
 Use `aftka_aac_slice` for the measured 48 kHz stereo AAC-LC fixture on AFTKA and AFTSSS. Supply the zero-based decoded packet index from the start of the clip, the Android output timestamp in microseconds and the decoded frame count. Each packet contains 1,024 interleaved PCM frames. The AFTKA decoder removed one priming packet and reported a first output timestamp of 21,333 microseconds. The AFTSSS run accepted the same mapping within the one-microsecond tolerance. Do not subtract that delay again from a timeline that already starts at zero.
