@@ -1,0 +1,90 @@
+namespace tv
+
+priv const FIRE_LAUNCH: str = "Starting: Intent { cmp=$APP/$UI.main.SplashActivity }\nStatus: ok\nActivity: $APP/$UI.browse.BrowseActivity\nThisTime: 1250\nTotalTime: 1240\nWaitTime: 4200\nComplete"
+priv const FIRE_MEM: str = "Applications Memory Usage (in Kilobytes):\n** MEMINFO in pid 345 [$APP] **\n     Native Heap  52000  51000  0  12  40000  30000  10000\n\tTOTAL  150000\t110000  10000  31  40000  30000  10000\n\n App Summary\n  Java Heap: 12345\n  TOTAL:\t150000       TOTAL SWAP PSS:       31"
+priv const FIRE_GFX: str = "** Graphics info for pid 345 [$APP] **\nStats since: 100ns\nTotal frames rendered: 80\nJanky frames: 20 (25.00%)\n50th percentile: 5ms\n90th percentile: 40ms\n95th percentile: 500ms\n99th percentile: 1400ms\nNumber Missed Vsync: 3"
+
+test "Fire metrics CLI reads three offline CRLF logs and separates launch from process" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.push_arg("replay-fire-metrics")
+        assert main() == 2
+        std.sys.Env.Test.push_arg("trial")
+        std.sys.Fs.create_dir("trial")?
+        for (name, data) in [("launch.log", FIRE_LAUNCH), ("mem.log", FIRE_MEM), ("gfx.log", FIRE_GFX)] {
+            assert main() == 1
+            std.sys.write_text("trial/$name", "$data\n".replace("\n", "\r\n"))?
+        }
+        assert main() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? ==
+            "launch Browse this_ms=1250 total_ms=1240 wait_ms=4200\nprocess package=$APP pid=345 pss_KiB=150000 swap_pss_KiB=31 janky=20/80 p50_ms=5 p90_ms=40 p95_ms=500 p99_ms=1400\n"
+        std.sys.write_text("trial/gfx.log", FIRE_GFX.replace("pid 345", "pid 346"))?
+        assert main() == 1
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("graphics PID differs from memory PID")
+        std.sys.Env.Test.push_arg("extra")
+        assert main() == 2
+    }
+}
+
+test "Fire metrics requires one exact launch record with valid times" {
+    fire_launch(FIRE_LAUNCH)?
+    for (good, bad) in [
+        ("SplashActivity", "BrowseActivity"),
+        ("Status: ok", "Status: timeout"),
+        ("browse.BrowseActivity", "main.SplashActivity"),
+        ("ThisTime: 1250\n", ""),
+        ("ThisTime: 1250", "ThisTime: -1"),
+        ("TotalTime: 1240", "TotalTime: 0"),
+        ("WaitTime: 4200", "WaitTime: 1239"),
+        ("WaitTime: 4200", "WaitTime: 18446744073709551616"),
+        ("Complete", "Complete\nStatus: ok"),
+        ("Complete", "Complete\nComplete"),
+    ] {
+        assert (try fire_launch(FIRE_LAUNCH.replace(good, bad))).is_err()
+    }
+}
+
+test "Fire metrics checks the memory header and both representations of both totals" {
+    assert fire_memory(fire_stats_text(FIRE_MEM))? == (345u64, 150000u64, 31u64)
+    assert fire_memory(fire_stats_text(FIRE_MEM.replace("  31", "  0")))? == (345u64, 150000u64, 0u64)
+    for (good, bad) in [
+        (APP, "$APP.other"),
+        ("pid 345", "pid 0"),
+        ("pid 345", "pid +345"),
+        ("MEMINFO in", "MEMINFOin"),
+        ("App Summary", ""),
+        ("App Summary", "App Summary\nApp Summary"),
+        ("TOTAL  150000", "TOTAL  150001"),
+        ("TOTAL SWAP PSS:       31", "TOTAL SWAP PSS:       32"),
+        ("TOTAL SWAP PSS:       31", "TOTAL SWAP PSS:       -1"),
+        ("110000  10000", "110000  junk"),
+        ("110000  10000", "110000"),
+        ("TOTAL:\t150000", "TOTAL: 150000\nTOTAL: 150000"),
+        ("\tTOTAL", "\tTOTAL 150000 110000 10000 31 40000 30000 10000\n TOTAL"),
+    ] {
+        assert (try fire_memory(fire_stats_text(FIRE_MEM.replace(good, bad)))).is_err()
+    }
+    assert (try fire_memory(fire_stats_text("$FIRE_MEM\n$FIRE_MEM"))).is_err()
+}
+
+test "Fire metrics requires consistent graphics counts and all ordered percentiles" {
+    fire_graphics(FIRE_GFX.replace("20 (25.00%)", "0 (0.00%)"), 345)?
+    fire_graphics(FIRE_GFX.replace("rendered: 80", "rendered: 3").replace("20 (25.00%)", "1 (33.33%)"), 345)?
+    for (good, bad) in [
+        (APP, "$APP.other"),
+        ("pid 345", "pid 346"),
+        ("rendered: 80", "rendered: 0"),
+        ("20 (25.00%)", "81 (101.25%)"),
+        ("20 (25.00%)", "20 (24.99%)"),
+        ("20 (25.00%)", "20 (NaN%)"),
+        ("20 (25.00%)", "20"),
+        ("5ms", "0ms"),
+        ("40ms", "40"),
+        ("500ms", "39ms"),
+        ("1400ms", "499ms"),
+        ("90th percentile: 40ms\n", ""),
+        ("95th percentile: 500ms", "95th percentile: 500ms\n95th percentile: 500ms"),
+    ] {
+        assert (try fire_graphics(FIRE_GFX.replace(good, bad), 345)).is_err()
+    }
+    assert (try fire_graphics("$FIRE_GFX\n$FIRE_GFX", 345)).is_err()
+}

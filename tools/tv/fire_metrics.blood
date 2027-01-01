@@ -1,0 +1,82 @@
+namespace tv
+
+priv fn fire_launch(raw: str) -> str fails { Invalid } {
+    let lines = fire_seek_lines(raw)
+    require(lines.len() == 7, "expected seven launch lines")?
+    require(lines[0] == "Starting: Intent { cmp=$APP/$UI.main.SplashActivity }" &&
+        lines[1] == "Status: ok" && lines[2] == "Activity: $APP/$UI.browse.BrowseActivity" &&
+        lines[6] == "Complete", "wrong Fire Browse launch")?
+    let this_time = count(seek_field(lines[3], "ThisTime: ", "ThisTime")?, "ThisTime")?
+    let total = count(seek_field(lines[4], "TotalTime: ", "TotalTime")?, "TotalTime")?
+    let wait = count(seek_field(lines[5], "WaitTime: ", "WaitTime")?, "WaitTime")?
+    require(this_time > 0 && total > 0 && wait >= total && wait >= this_time, "invalid Fire launch times")?
+    "launch Browse this_ms=$this_time total_ms=$total wait_ms=$wait"
+}
+
+priv fn fire_stats_text(raw: str) -> str {
+    let lines: Vec<str> = []
+    for line in raw.lines() {
+        lines.push(std.text.join(std.text.split_whitespace(line), " "))
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn fire_pid(data: str, header: str, prefix: str) -> u64 fails { Invalid } {
+    let identity = field(data, header)?
+    let tail = seek_field(identity, prefix, "process header")?
+    let pid = count(tail.split(" ")[0], "pid")?
+    require(pid > 0 && identity == "$prefix$pid [$APP] **" &&
+        data.lines().contains("$header $identity"), "wrong Fire process or package")?
+    pid
+}
+
+priv fn fire_memory(data: str) -> (u64, u64, u64) fails { Invalid } {
+    let pid = fire_pid(data, "** MEMINFO", "in pid ")?
+    let in_summary = false
+    let table: Vec<str> = []
+    let summary: Vec<str> = []
+    for line in data.lines() {
+        if line == "App Summary" {
+            require(!in_summary, "repeated App Summary")?
+            in_summary = true
+        } else if line == "TOTAL" || line.starts_with("TOTAL ") {
+            require(!in_summary && table.is_empty(), "unexpected memory TOTAL row")?
+            table = line.split(" ")
+        } else if line.starts_with("TOTAL:") {
+            require(in_summary && summary.is_empty(), "unexpected memory summary TOTAL")?
+            summary = line.split(" ")
+        }
+    }
+    require(table.len() == 8, "expected seven numeric memory TOTAL columns")?
+    for i in 1..table.len() { count(table[i], "memory TOTAL column")? }
+    require(summary.len() == 6 && summary[0] == "TOTAL:" && summary[2] == "TOTAL" &&
+        summary[3] == "SWAP" && summary[4] == "PSS:", "expected memory summary TOTAL and TOTAL SWAP PSS")?
+    let pss = count(summary[1], "PSS")?
+    let swap_pss = count(summary[5], "SwapPss")?
+    require(pss > 0 && table[1] == summary[1] && table[4] == summary[5], "inconsistent memory totals")?
+    (pid, pss, swap_pss)
+}
+
+priv fn fire_graphics(data: str, pid: u64) -> str fails { Invalid } {
+    require(fire_pid(data, "** Graphics info", "for pid ")? == pid, "graphics PID differs from memory PID")?
+    let rendered = count(field(data, "Total frames rendered:")?, "rendered")?
+    let parts = field(data, "Janky frames:")?.split(" ")
+    require(parts.len() == 2, "expected janky count and percentage")?
+    let janky = count(parts[0], "janky")?
+    require(rendered > 0 && janky <= rendered, "invalid frame counts")?
+    let percent = std.text.fmt_f32_fixed_ties_even(janky.to_f32() / rendered.to_f32() * 100.0, 2)
+    require(parts[1] == "($percent%)", "inconsistent janky percentage")?
+    let p50 = percentile(data, "50th")?
+    let p90 = percentile(data, "90th")?
+    let p95 = percentile(data, "95th")?
+    let p99 = percentile(data, "99th")?
+    require(p50 > 0 && p50 <= p90 && p90 <= p95 && p95 <= p99, "invalid frame percentiles")?
+    "janky=$janky/$rendered p50_ms=$p50 p90_ms=$p90 p95_ms=$p95 p99_ms=$p99"
+}
+
+priv fn replay_fire_metrics(dir: str) -> str needs { std.sys.Fs } fails { Invalid } {
+    let launch = fire_launch(read_saved(dir, "launch.log")?)?
+    let (pid, pss, swap_pss) = fire_memory(fire_stats_text(read_saved(dir, "mem.log")?))?
+    let frames = fire_graphics(fire_stats_text(read_saved(dir, "gfx.log")?), pid)?
+    "$launch\nprocess package=$APP pid=$pid pss_KiB=$pss swap_pss_KiB=$swap_pss $frames"
+}
