@@ -1,0 +1,45 @@
+namespace number_seek
+
+@derive(std.Eq)
+pub enum StoreRequest {
+    ClearLegacy(str)
+    WriteFile(str, Option<str>)
+}
+
+pub struct StoreDecision {
+    pub value: Option<str>,
+    pub attempted: Map<str, i32>,
+    pub requests: Vec<StoreRequest>,
+}
+
+priv fn store_hash(value: Option<str>) -> i32 {
+    let .Some(text) = value else { return -1 }
+    let hash: i32 = 0
+    for unit in std.utf16.utf8_to_utf16(text) {
+        hash = hash.wrapping_mul(31).wrapping_add(unit.to_i32())
+    }
+    hash
+}
+
+priv fn request_store_write(mut decision: StoreDecision, key: str, value: Option<str>) {
+    let hash = store_hash(value)
+    if decision.attempted.lookup(key) == .Some(hash) { return }
+    decision.attempted.insert(key.clone(), hash)
+    decision.requests.push(.WriteFile(key.clone(), value.clone()))
+}
+
+pub fn store_write(move attempted: Map<str, i32>, key: str, value: Option<str>) -> StoreDecision {
+    let decision = StoreDecision { value: .None, attempted, requests: [] }
+    request_store_write(mut decision, key, value)
+    decision
+}
+
+pub fn store_read(move attempted: Map<str, i32>, key: str, file: Option<str>, legacy: Option<str>) -> StoreDecision {
+    if file.is_some() {
+        return StoreDecision { value: file.clone(), attempted, requests: [] }
+    }
+
+    let decision = StoreDecision { value: legacy.clone(), attempted, requests: [.ClearLegacy(key.clone())] }
+    request_store_write(mut decision, key, legacy)
+    decision
+}

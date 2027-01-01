@@ -86,6 +86,12 @@ Name them `ref-before.xml`, `ref-after.xml`, `ref-left.xml`, `ref-down.xml` and 
 
 Verify device identity, installed bytes, foreground and input separately. The offline command checks the saved focus path only. Revert the driver and tests together to remove it.
 
+## Preference write attempts
+
+Pass the resolved profile key and one map per AppPrefs instance to [store_read and store_write](../common/blood/store_attempt.blood). Carry the returned map to the next operation. An existing file wins even when empty. If the file is missing, Java reads the legacy entry and requests a clear before trying to copy the value.
+
+Java remembers the last attempted string hash for each key before the helper runs. Even after an open failure, an identical retry or a different string with the same hash can produce no request. A request with a null value still calls the helper. These decisions cannot establish that a value reached disk. Keep migration offline until recovery preserves the original value through a failed write.
+
 ## Player records
 
 Pass the selected profile's `video_player_data` to [`read_player_data`](../common/blood/lib.blood). A missing record returns `None`. For a present record, keep the input alive while using the view. Its `raw` member retains the entire string, including terminal separators and unknown fields.
