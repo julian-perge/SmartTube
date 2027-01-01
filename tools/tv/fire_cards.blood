@@ -126,6 +126,14 @@ priv fn diagnostic_cards(raw: str, lower: bool) -> Vec<FireCard> fails { Invalid
     }
     require(roots.len() == 2 && tree.nodes[roots[0]].parent == tree.nodes[roots[1]].parent,
         "expected two sibling diagnostic cards")?
+    let parent_start = tree.nodes[roots[0]].parent
+    let .Some(parent) = tree.nodes.view_of().find { node => node.token.start == parent_start } else {
+        fail Invalid { reason: "missing diagnostic card parent" }
+    }
+    require(attribute(parent.token, buf, "package") == DIAGNOSTIC, "wrong diagnostic card parent package")?
+    require(attribute(parent.token, buf, "class") == "android.widget.FrameLayout", "wrong diagnostic card parent class")?
+    require(attribute(parent.token, buf, "resource-id").is_empty(), "wrong diagnostic card parent resource ID")?
+    require(attribute(parent.token, buf, "bounds") == "[0,0][1920,1080]", "wrong diagnostic card parent bounds")?
     let cards: Vec<FireCard> = [extract_card(tree, roots[0], true)?, extract_card(tree, roots[1], true)?]
     cards.sort_by_key { card => card.rects[0].left }
     require(cards[0].rects[0].left < cards[1].rects[0].left, "equal diagnostic left edges")?

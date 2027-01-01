@@ -40,10 +40,30 @@ priv fn reference_fixture(row: str, column: str, bounds: str, cards: str) -> str
     fire_dump(row, column, bounds).replace(placeholder, cards)
 }
 
+priv const FIXTURE_CARD_PARENT: str = "<node class='android.widget.FrameLayout' package='$DIAGNOSTIC' resource-id='' bounds='[0,0][1920,1080]' focused='false'>"
+
 priv fn diagnostic_fixture(column: str, lower: bool) -> str {
     let left = fixture_card("0", column == "0", true, lower)
     let right = fixture_card("1", column == "1", true, lower)
-    "<hierarchy><node focused='false'>$right$left</node></hierarchy>UI hierchary dumped to: /dev/tty\r\n"
+    "<hierarchy>$FIXTURE_CARD_PARENT$right$left</node></hierarchy>UI hierchary dumped to: /dev/tty\r\n"
+}
+
+test "Fire card diagnostic requires the captured immediate parent" {
+    let xml = capture_body(diagnostic_fixture("0", false))
+    assert diagnostic_cards(xml, false)?.len() == 2
+    for (bad, expected) in [
+        (xml.replace(FIXTURE_CARD_PARENT, "").replace("</node></hierarchy>", "</hierarchy>"), "missing diagnostic card parent"),
+        (xml.replace("package='$DIAGNOSTIC' resource-id=''", "package='$APP' resource-id=''"), "wrong diagnostic card parent package"),
+        (xml.replace(FIXTURE_CARD_PARENT, FIXTURE_CARD_PARENT.replace("FrameLayout", "TextView")), "wrong diagnostic card parent class"),
+        (xml.replace("resource-id=''", "resource-id='$DIAGNOSTIC:id/container'"), "wrong diagnostic card parent resource ID"),
+        (xml.replace("[0,0][1920,1080]", "[0,0][1920,1079]"), "wrong diagnostic card parent bounds"),
+    ] {
+        let reason = try {
+            let _ = diagnostic_cards(bad, false)?
+            "accepted invalid parent"
+        } catch { Invalid { reason } => reason }
+        assert reason == expected
+    }
 }
 
 test "Fire card CLI compares all 72 rectangles and requires all eleven captures" {
