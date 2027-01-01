@@ -25,7 +25,7 @@ priv fn fire_pid(data: str, header: str, prefix: str) -> u64 fails { Invalid } {
     let identity = field(data, header)?
     let tail = seek_field(identity, prefix, "process header")?
     let pid = count(tail.split(" ")[0], "pid")?
-    require(pid > 0 && identity == "$prefix$pid [$APP] **" &&
+    require(pid > 0 && pid <= std.i32.MAX.to_u64() && identity == "$prefix$pid [$APP] **" &&
         data.lines().contains("$header $identity"), "wrong Fire process or package")?
     pid
 }
@@ -33,14 +33,17 @@ priv fn fire_pid(data: str, header: str, prefix: str) -> u64 fails { Invalid } {
 priv fn fire_memory(data: str) -> (u64, u64, u64) fails { Invalid } {
     let pid = fire_pid(data, "** MEMINFO", "in pid ")?
     let in_summary = false
+    let in_process = false
     let table: Vec<str> = []
     let summary: Vec<str> = []
     for line in data.lines() {
-        if line == "App Summary" {
+        if line.starts_with("** MEMINFO ") {
+            in_process = true
+        } else if line == "App Summary" {
             require(!in_summary, "repeated App Summary")?
             in_summary = true
         } else if line == "TOTAL" || line.starts_with("TOTAL ") {
-            require(!in_summary && table.is_empty(), "unexpected memory TOTAL row")?
+            require(in_process && !in_summary && table.is_empty(), "unexpected memory TOTAL row")?
             table = line.split(" ")
         } else if line.starts_with("TOTAL:") {
             require(in_summary && summary.is_empty(), "unexpected memory summary TOTAL")?
@@ -59,6 +62,11 @@ priv fn fire_memory(data: str) -> (u64, u64, u64) fails { Invalid } {
 
 priv fn fire_graphics(data: str, pid: u64) -> str fails { Invalid } {
     require(fire_pid(data, "** Graphics info", "for pid ")? == pid, "graphics PID differs from memory PID")?
+    for line in data.lines() {
+        if line.starts_with("** Graphics info ") { break }
+        require(!line.starts_with("Total frames rendered:") && !line.starts_with("Janky frames:") &&
+            !line.contains(" percentile:"), "frame statistics before graphics header")?
+    }
     let rendered = count(field(data, "Total frames rendered:")?, "rendered")?
     let parts = field(data, "Janky frames:")?.split(" ")
     require(parts.len() == 2, "expected janky count and percentage")?

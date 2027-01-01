@@ -66,6 +66,19 @@ test "Fire metrics checks the memory header and both representations of both tot
     assert (try fire_memory(fire_stats_text("$FIRE_MEM\n$FIRE_MEM"))).is_err()
 }
 
+test "Fire process totals must follow a valid process header" {
+    let mem_header = "** MEMINFO in pid 345 [$APP] **"
+    let gfx_header = "** Graphics info for pid 345 [$APP] **"
+    let mem = FIRE_MEM.replace(mem_header, "")
+    let gfx = FIRE_GFX.replace(gfx_header, "")
+    assert (try fire_memory(fire_stats_text("$mem\n$mem_header"))).is_err()
+    assert (try fire_graphics(fire_stats_text("$gfx\n$gfx_header"), 345)).is_err()
+    for pid in [2147483648u64, 4294967296u64] {
+        assert (try fire_memory(fire_stats_text(FIRE_MEM.replace("pid 345", "pid $pid")))).is_err()
+        assert (try fire_graphics(FIRE_GFX.replace("pid 345", "pid $pid"), pid)).is_err()
+    }
+}
+
 test "Fire metrics requires consistent graphics counts and all ordered percentiles" {
     fire_graphics(FIRE_GFX.replace("20 (25.00%)", "0 (0.00%)"), 345)?
     fire_graphics(FIRE_GFX.replace("rendered: 80", "rendered: 3").replace("20 (25.00%)", "1 (33.33%)"), 345)?
