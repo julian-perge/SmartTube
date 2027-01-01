@@ -1,0 +1,128 @@
+namespace number_seek
+
+priv fn play_end_context() -> PlayEndContext {
+    PlayEndContext {
+        has_player: true, has_video: true, actions_running: false, embed_player: false,
+        dialog_shown: false, dialog_overlay: false, suggestions_shown: false,
+        has_playlist: false, belongs_to_channel_uploads: false, belongs_to_channel: false,
+        group_index: .None, has_next_playlist: false, has_queue_next: false,
+        queue_respects_playback_mode: true, sdk_int: 28, duration_ms: 5_000_000_123,
+    }
+}
+
+test "play end defers before applying mode or checking video and actions" {
+    let context = play_end_context()
+    context.dialog_shown = true
+    context.has_video = false
+    context.actions_running = true
+    assert on_play_end(2, context) == [.DeferUntilDialogFinish]
+    assert on_play_end(-7, context) == [.DeferUntilDialogFinish]
+    assert on_play_end(3, context).is_empty()
+    context.has_player = false
+    assert on_play_end(2, context).is_empty()
+    context.has_player = true
+    context.dialog_overlay = true
+    assert on_play_end(2, context).is_empty()
+    context.has_video = true
+    assert on_play_end(2, context).is_empty()
+    context.actions_running = false
+    assert on_play_end(2, context) == [.LoadNext]
+}
+
+test "play end dialog finish uses fresh position duration mode and context" {
+    let context = play_end_context()
+    context.dialog_shown = true
+    assert on_play_end(2, context) == [.DeferUntilDialogFinish]
+    context.duration_ms = 120
+    assert on_play_end_dialog_finish(3, 119, context).is_empty()
+    assert on_play_end_dialog_finish(3, 120, context) == [.SetPositionMs(0)]
+    assert on_play_end_dialog_finish(4, 121, context) == [.LoadNext]
+    assert on_play_end_dialog_finish(1, 121, context).is_empty()
+    context.dialog_shown = false
+    assert on_play_end_dialog_finish(1, 121, context) == [.CloseDialog, .FinishReally]
+    context.has_player = false
+    assert on_play_end_dialog_finish(1, 121, context).is_empty()
+}
+
+test "play end embed override applies after the dialog decision and respects close rules" {
+    let context = play_end_context()
+    context.embed_player = true
+    context.dialog_shown = true
+    assert on_play_end(2, context) == [.DeferUntilDialogFinish]
+    assert on_play_end(3, context).is_empty()
+    context.dialog_overlay = true
+    assert on_play_end(3, context) == [.CloseDialog, .FinishReally]
+    assert on_play_end(-7, context) == [.CloseDialog, .FinishReally]
+    context.suggestions_shown = true
+    assert on_play_end(2, context).is_empty()
+    context.has_queue_next = true
+    assert on_play_end(2, context).is_empty()
+    context.queue_respects_playback_mode = false
+    assert on_play_end(2, context) == [.LoadNext]
+}
+
+test "play end reverse only falls through outside playlist and channel contexts" {
+    let context = play_end_context()
+    context.group_index = .Some(0)
+    assert on_play_end(6, context) == [.LoadNext]
+    context.has_playlist = true
+    assert on_play_end(6, context).is_empty()
+    context.group_index = .None
+    assert on_play_end(6, context).is_empty()
+    context.group_index = .Some(-1)
+    assert on_play_end(6, context) == [.PreviousClicked]
+    context.has_playlist = false
+    context.belongs_to_channel_uploads = true
+    assert on_play_end(6, context) == [.PreviousClicked]
+    context.belongs_to_channel_uploads = false
+    context.belongs_to_channel = true
+    context.group_index = .Some(2)
+    assert on_play_end(6, context) == [.PreviousClicked]
+}
+
+test "play end pause and list emit ordered stop commands and preserve queue exceptions" {
+    let context = play_end_context()
+    let stop: Vec<PlayEndCommand> = [.SetPositionMs(5_000_000_123), .SetPlayWhenReady(false), .ShowSuggestions(true)]
+    assert on_play_end(0, context) == stop
+    assert on_play_end(5, context) == stop
+    context.has_next_playlist = true
+    assert on_play_end(5, context) == [.LoadNext]
+    context.has_next_playlist = false
+    context.has_queue_next = true
+    assert on_play_end(5, context) == [.LoadNext]
+    assert on_play_end(0, context) == stop
+    assert on_play_end(1, context) == [.CloseDialog, .FinishReally]
+    context.queue_respects_playback_mode = false
+    assert on_play_end(0, context) == [.LoadNext]
+    assert on_play_end(1, context) == [.LoadNext]
+}
+
+test "play end one loops on API 28 and unknown mode retains the supplied integer" {
+    let context = play_end_context()
+    context.dialog_shown = true
+    assert on_play_end(3, context) == [.SetPositionMs(0)]
+    context.sdk_int = 19
+    assert on_play_end(3, context) == [.RestartEngine]
+    context.sdk_int = 20
+    assert on_play_end(3, context) == [.SetPositionMs(0)]
+    context.dialog_shown = false
+    assert on_play_end(-7, context) == [.UnknownMode(-7)]
+    assert on_play_end(7, context) == [.UnknownMode(7)]
+}
+
+test "a deferred close uses the new Shorts loop decision when the dialog finishes" {
+    let context = play_end_context()
+    context.dialog_shown = true
+    let video = RepeatVideo { finish_on_ended: false, belongs_to_shorts_group: true }
+    let saved = PLAYBACK_MODE_CLOSE
+    let displayed = repeat_button_on_video_loaded(true, saved, video)
+    assert displayed == .Some(PLAYBACK_MODE_CLOSE)
+    let initial = runtime_playback_mode(saved, .Some(video), false)
+    assert on_play_end(initial, context) == [.DeferUntilDialogFinish]
+    context.dialog_shown = false
+    let current = runtime_playback_mode(saved, .Some(video), true)
+    assert on_play_end_dialog_finish(current, context.duration_ms, context) == [.SetPositionMs(0)]
+    video.finish_on_ended = true
+    let forced = runtime_playback_mode(saved, .Some(video), true)
+    assert on_play_end_dialog_finish(forced, context.duration_ms, context) == [.CloseDialog, .FinishReally]
+}
