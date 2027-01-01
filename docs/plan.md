@@ -82,6 +82,12 @@ Build the [API 28 player](../tools/player/fire/) in a temporary workspace with t
 3. Build the [standalone ARM64 player](../tools/player/) and compare the installed players on the same silent H.264 clip. Keep an instrumented original separate from the unmodified package. Capture the measured duration, key consumption, requested seek, playback position and subsequent frames. Removing the diagnostic and its CI step leaves SmartTube's links and player untouched.
 4. Run `blood test` in [common/blood](../common/blood/) to check the first playback decision. The package has no production callers. Removing it and its workflow step leaves the original handler intact.
 
+## Home row selection
+
+`common/blood/browse_rows.blood` builds presentation and focus rows from the same ordered Home groups. The caller supplies nonnegative group positions, visibility, eligibility, duplicate keys and display values. In Home group zero, `VideoGroup.isWatchedSuggestion` removes videos watched exactly 10 percent or more than 95 percent. Later groups retain them. The first eligible copy keeps its original source position and artwork.
+
+A null group title falls back to the section title. An empty result uses the localized Suggestions label. The projection defers rows whose first eight retained cards are all Shorts, or whose entire shorter list consists of Shorts. It rejects ambiguous handles. Service classification, group merging, measured binding and Android navigation remain separate.
+
 ## Video card overlays
 
 [Video card overlays](../common/blood/card_overlay.blood) returns ordered progress, badge and preview commands for each bind. Positive progress below one percent appears as one percent. Hiding progress or a badge leaves its previous value in the recycled view.
