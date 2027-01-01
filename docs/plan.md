@@ -299,6 +299,12 @@ The manager can restore the previous winner at a group boundary. Flattening grou
 
 Keep a missing left codec error separate from an empty selection. Android still builds the groups, checks the device, applies overrides and starts playback. Removing both video_match files leaves the pair comparisons available.
 
+## Fire TV AAC timestamps
+
+Use `aftka_aac_slice` for the measured 48 kHz stereo AAC-LC fixture on AFTKA. Supply the zero-based decoded packet index from the start of the clip, the Android output timestamp in microseconds and the decoded frame count. Each packet contains 1,024 interleaved PCM frames. The decoder has removed one priming packet but its first output timestamp is 21,333 microseconds. Do not subtract that delay again from a timeline that already starts at zero.
+
+The helper rounds to the nearest sample within one microsecond and checks packet order before calling `pcm_window`. At 30 seconds the first slice starts 256 frames into decoded packet 1,407. The full clip ends halfway through the last packet. Check the packet count and the final submitted length at the caller. Other timestamp conventions, partial packets and sink timing need separate checks.
+
 ## Decoded audio frames
 
 Give [pcm_window](../exoplayer-amzn-2.10.6/blood/pcm_window.blood) the first decoded frame on the media timeline, the packet length, the seek position and the exclusive end. Use whole interleaved frames for all four values. Map timestamps and account for decoder trimming before calling it. A negative packet start can represent encoder delay. The result distinguishes an empty interval from arithmetic overflow.
