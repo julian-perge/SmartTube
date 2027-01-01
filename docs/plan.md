@@ -181,6 +181,12 @@ For `SpeedUp` or `SpeedDown`, pass the current playback speed and both list sett
 
 [PlayerUIController.handleNumKeys](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/PlayerUIController.java#L767) reads duration twice. The first read must be positive. The second supplies the seek value. Key 3 on a 16,777,219 ms duration requests 5,033,166 ms after single-precision rounding. The controller sets the position, notifies the state controller and shows the time. The [Blood handler](../common/blood/lib.blood) returns whether it consumed the key separately from the signed position. Use `handle_with` for callbacks that need platform services.
 
+## Saved playback mode
+
+[Saved playback mode](../common/blood/playback_pref.blood) reads field 51 from the selected player record. Missing, empty, malformed and out-of-range values restore All. Keep unrecognized integers for the runtime controller. A button click can still advance from an unknown state to All.
+
+Select the digit policy for the comparison. The JDK 11 regular expression accepts ASCII digits. The API 28 model also converts decimal digits in the basic multilingual plane. Supplementary digits fail the integer conversion. Verify the Android behavior separately before switching storage.
+
 ## Speed settings
 
 Run `blood pkg fetch` in `common` and check that `package.lock` stays unchanged. Run the frozen checks there for player controls, speed settings and search together.
