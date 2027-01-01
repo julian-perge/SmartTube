@@ -9,6 +9,31 @@ priv fn attribute(node: xml.Token, buf: [u8], key: str) -> str {
 }
 
 priv fn check_focus(raw: str, index: str, bounds: str) fails { Invalid } {
+    check_focus_tree(raw, index, bounds, .None)?
+}
+
+priv fn fire_ancestry(ancestors: Vec<xml.Token>, buf: [u8], row: str) fails { Invalid } {
+    let depth = ancestors.len()
+    require(depth >= 5, "missing Fire TV focus ancestry")?
+    let recycler = "androidx.recyclerview.widget.RecyclerView"
+    let linear = "android.widget.LinearLayout"
+    let expected = [
+        (recycler.clone(), "0", "$APP:id/row_content"),
+        (linear.clone(), "1", ""),
+        (linear, row.clone(), ""),
+        (recycler, "", "$APP:id/container_list"),
+    ]
+    for i in 0..expected.len() {
+        let node = ancestors[depth - 1 - i]
+        let (class_name, index, id) = expected[i]
+        require(attribute(node, buf, "package") == APP &&
+            attribute(node, buf, "class") == class_name &&
+            (index.is_empty() || attribute(node, buf, "index") == index) &&
+            (id.is_empty() || attribute(node, buf, "resource-id") == id), "wrong Fire TV focus ancestry")?
+    }
+}
+
+priv fn check_focus_tree(raw: str, index: str, bounds: str, row: Option<str>) fails { Invalid } {
     let suffix = "UI hierchary dumped to: /dev/tty"
     let body = std.text.strip_suffix(raw, suffix) ?? raw.clone()
     let parts = body.split("&")
@@ -22,6 +47,7 @@ priv fn check_focus(raw: str, index: str, bounds: str) fails { Invalid } {
     scanner.try_push(body) catch { e => fail Invalid { reason: "XML $e" } }
     scanner.finish()
     let depth: u64 = 0
+    let ancestors: Vec<xml.Token> = []
     let found = false
     let closed = false
     loop {
@@ -47,20 +73,47 @@ priv fn check_focus(raw: str, index: str, bounds: str) fails { Invalid } {
                             attribute(token, buf, "class") == "android.widget.FrameLayout" &&
                             attribute(token, buf, "index") == index &&
                             attribute(token, buf, "bounds") == bounds, "expected focus on card $index $bounds")?
+                        if row is .Some(expected) { fire_ancestry(ancestors, buf, expected)? }
                         found = true
                     }
                 }
-                if token.kind is .StartTag { depth += 1 }
+                if token.kind is .StartTag {
+                    if row.is_some() { ancestors.push(token) }
+                    depth += 1
+                }
             },
             .EndTag => {
                 require(depth > 0, "extra closing tag")?
                 depth -= 1
                 let expected = if depth == 0 { "hierarchy" } else { "node" }
                 require(std.bytes.eq(name, expected), "mismatched XML")?
+                if row.is_some() {
+                    let _ = ancestors.pop() catch { _ => fail Invalid { reason: "mismatched XML" } }
+                }
                 closed = depth == 0
             },
             _ => fail Invalid { reason: "unexpected XML token" },
         }
     }
     require(closed && found, "incomplete hierarchy or missing focus")?
+}
+
+priv fn replay_fire_focus(dir: str) -> str needs { std.sys.Fs } fails { Invalid } {
+    let steps = [
+        ("ref-before.xml", "0", "0", FIRST),
+        ("ref-after.xml", "0", "1", SECOND),
+        ("ref-left.xml", "0", "0", FIRST),
+        ("ref-down.xml", "1", "0", FIRST),
+        ("ref-up.xml", "0", "0", FIRST),
+    ]
+    let coordinates: Vec<str> = []
+    for (name, row, column, bounds) in steps {
+        let raw = read_saved(dir, name)?
+        let body = std.text.strip_suffix(raw, "\r\n") ?? std.text.strip_suffix(raw, "\n") ?? raw
+        check_focus_tree(body, column, bounds, .Some(row.clone())) catch {
+            Invalid { reason } => fail Invalid { reason: "$name: $reason" },
+        }
+        coordinates.push("($row,$column)")
+    }
+    std.text.join(coordinates, " ")
 }
