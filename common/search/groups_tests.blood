@@ -1,0 +1,122 @@
+namespace search
+
+test "search groups retain every shelf and its original wrapper positions" {
+    assert select_search_groups(search_sections(std.json.Value.parse("{}")?), SearchFilterOptions {}).is_none()
+    let .Some(empty_groups) = select_search_groups(sections_from("[]")?, SearchFilterOptions {}) else { assert false; return }
+    assert empty_groups.is_empty()
+    let watched = """
+    {"lockupViewModel":{"contentImage":{"thumbnailViewModel":{"overlays":[
+        {"thumbnailBottomOverlayViewModel":{"progressBar":{"thumbnailOverlayProgressBarViewModel":{"startPercent":100}}}}
+    ]}}}}
+    """
+    let sections = sections_from("""
+    [null,{}, {"shelfRenderer":{"title":{"simpleText":"M"}}},
+     {"shelfRenderer":{"content":{"horizontalListRenderer":{"items":[],
+        "continuations":[{"nextContinuationData":{"continuation":""}}]}}}},
+     {"shelfRenderer":{"content":{"horizontalListRenderer":{"items":[null,$watched],
+        "continuations":[{"nextContinuationData":{"continuation":"K"}}]}}}},
+     {"shelfRenderer":{"title":{"simpleText":"A"},"content":{"horizontalListRenderer":{"items":[
+        {"videoRenderer":{"title":{"simpleText":"V"},"navigationEndpoint":{"watchEndpoint":{"index":88}}}},
+        null,{"unknown":{}},$watched,{"gridChannelRenderer":{},"videoRenderer":{"title":{"simpleText":"T"}}}
+     ]}}}}]
+    """)?
+    let .Some(groups) = select_search_groups(sections, SearchFilterOptions {}) else { assert false; return }
+    assert groups.len() == 6
+    let expected: Vec<(Option<str>, Option<str>, Option<Vec<u64>>, bool)> = [
+        (.None, .None, .None, true), (.None, .None, .None, true), (.Some("M"), .None, .None, true),
+        (.None, .Some(""), .Some([]), true), (.None, .Some("K"), .Some([]), true),
+        (.Some("A"), .None, .Some([0, 2, 4]), false)
+    ]
+    for i in 0..expected.len() {
+        let (title, key, positions, empty) = expected[i]
+        assert groups[i].title == title
+        assert groups[i].continuation == key
+        assert groups[i].positions == positions
+        assert groups[i].is_empty() == empty
+    }
+}
+
+test "search groups discard exactly full lockups without badge text" {
+    let progress = "\"progressBar\":{\"thumbnailOverlayProgressBarViewModel\":{\"startPercent\":100}}"
+    let sections = sections_from("""
+    [{"shelfRenderer":{"content":{"gridRenderer":{"items":[
+      {"lockupViewModel":{}},
+      {"lockupViewModel":{"contentImage":{"thumbnailViewModel":{"overlays":[
+        {"thumbnailBottomOverlayViewModel":{"progressBar":{"thumbnailOverlayProgressBarViewModel":{"startPercent":99}}}}
+      ]}}}},
+      {"lockupViewModel":{"contentImage":{"thumbnailViewModel":{"overlays":[
+        {"thumbnailBottomOverlayViewModel":{$progress,"badges":[{"thumbnailBadgeViewModel":{"text":""}}]}}
+      ]}}}},
+      {"lockupViewModel":{"contentImage":{"thumbnailViewModel":{"overlays":[
+        {"thumbnailBottomOverlayViewModel":{$progress,"badges":[{"thumbnailBadgeViewModel":{"badgeStyle":"LIVE"}}]}}
+      ]}}}},
+      {"lockupViewModel":{"contentImage":{"thumbnailViewModel":{"overlays":[
+        {"thumbnailBottomOverlayViewModel":{$progress}},
+        {"thumbnailOverlayBadgeViewModel":{"thumbnailBadges":[{"thumbnailBadgeViewModel":{"text":"On","badgeStyle":"LIVE"}}]}}
+      ]}}}},
+      {"videoRenderer":{"thumbnailOverlays":[{"thumbnailOverlayResumePlaybackRenderer":{"percentDurationWatched":100}}]}},
+      {"lockupViewModel":{"contentImage":{"thumbnailViewModel":{"overlays":[
+        {"thumbnailBottomOverlayViewModel":{"progressBar":{"thumbnailOverlayProgressBarViewModel":{"startPercent":101}}}}
+      ]}}}}
+    ]}}}}]
+    """)?
+    let .Some(groups) = select_search_groups(sections, SearchFilterOptions { hide_shorts: true, hide_mixes: true }) else { assert false; return }
+    assert groups[0].positions == .Some([0, 1, 2, 4, 5, 6])
+    assert !groups[0].is_empty()
+}
+
+test "search groups apply search shorts and mix options independently" {
+    let sections = sections_from("""
+    [{"shelfRenderer":{"content":{"horizontalListRenderer":{"items":[
+      null,{"reelItemRenderer":{}},{"shortsLockupViewModel":{}},
+      {"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_SHORT"}},
+      {"videoRenderer":{"thumbnailOverlays":[{"thumbnailOverlayTimeStatusRenderer":{"style":"SHORTS"}}]}},
+      {"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_PLAYLIST"}},
+      {"tileRenderer":{"header":{"tileHeaderRenderer":{"thumbnailOverlays":[{"thumbnailOverlayTimeStatusRenderer":{"icon":{"iconType":"MIX"}}}]}}}},
+      {"gridRadioRenderer":{}},
+      {"videoRenderer":{"thumbnailOverlays":[{"thumbnailOverlayTimeStatusRenderer":{"style":"LIVE"}}]}},
+      {"videoRenderer":{"thumbnailOverlays":[{"thumbnailOverlayTimeStatusRenderer":{"style":"UPCOMING"}}]}},
+      {},{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"INNER"}}}}
+    ],"continuations":[{"nextContinuationData":{"continuation":"OUT"}}]}}}},
+    {"shelfRenderer":{"content":{"gridRenderer":{"items":[
+      null,{"reelItemRenderer":{}},{"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_PLAYLIST"}}
+    ]}}}}]
+    """)?
+    let cases: Vec<(bool, bool, Vec<u64>, Vec<u64>)> = [
+        (false, false, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], [1, 2]),
+        (false, true, [1, 2, 3, 4, 7, 8, 9, 10, 11], [1]),
+        (true, false, [5, 6, 7, 8, 9, 10, 11], [2]),
+        (true, true, [7, 8, 9, 10, 11], [])
+    ]
+    for (shorts, mixes, positions, small) in cases {
+        let .Some(groups) = select_search_groups(sections, SearchFilterOptions { hide_shorts: shorts, hide_mixes: mixes }) else { assert false; return }
+        assert groups.len() == 2
+        assert groups[0].positions == .Some(positions.clone())
+        assert groups[0].continuation == .Some("OUT")
+        assert !groups[0].is_empty()
+        assert groups[1].positions == .Some(small.clone())
+        assert groups[1].is_empty() == small.is_empty()
+    }
+}
+
+test "search groups respect false renderer facts and independent lockup emptiness" {
+    let sections = sections_from("""
+    [{"shelfRenderer":{"content":{"horizontalListRenderer":{"items":[
+      {"videoRenderer":{},"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_SHORT"}},
+      {"tileRenderer":{},"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_PLAYLIST"}},
+      {"tileRenderer":{"style":"TILE_STYLE_YTLR_SHORTS"}},
+      {"videoRenderer":{},"lockupViewModel":{"contentImage":{"thumbnailViewModel":{"overlays":[
+        {"thumbnailBottomOverlayViewModel":{"progressBar":{"thumbnailOverlayProgressBarViewModel":{"startPercent":100}}}}
+      ]}}}},
+      {"videoRenderer":{"badges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_LIVE_NOW"}}]}},
+      {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"INNER"}}}}
+    ]}}}}]
+    """)?
+    let .Some(defaults) = select_search_groups(sections, SearchFilterOptions {}) else { assert false; return }
+    assert defaults[0].positions == .Some([0, 1, 2, 4, 5])
+    for mixes in [false, true] {
+        let .Some(groups) = select_search_groups(sections, SearchFilterOptions { hide_shorts: true, hide_mixes: mixes }) else { assert false; return }
+        assert groups[0].positions == .Some([0, 1, 4, 5])
+        assert groups[0].continuation.is_none()
+    }
+}

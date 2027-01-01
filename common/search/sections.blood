@@ -3,6 +3,7 @@ namespace search
 pub struct SearchWrapper {
     pub kind: ItemType
     pub title: Option<str>
+    pub filter_facts: SearchFilterFacts = SearchFilterFacts {}
 }
 
 pub struct SearchSection {
@@ -18,7 +19,11 @@ priv fn shelf_wrappers(content: Option<view std.json.Value>) -> Option<Vec<Optio
         let wrappers: Vec<Option<SearchWrapper>> = Vec.with_capacity(items.len())
         for i in 0..items.len() {
             if items.at_view(i) is .Some(item) && !item.is_null() {
-                wrappers.push(.Some(SearchWrapper { kind: item_type(item), title: item_title(item) }))
+                wrappers.push(.Some(SearchWrapper {
+                    kind: item_type(item),
+                    title: item_title(item),
+                    filter_facts: search_filter_facts(item)
+                }))
             } else {
                 wrappers.push(.None)
             }

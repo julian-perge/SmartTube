@@ -1,0 +1,132 @@
+namespace search
+
+@derive(Copy)
+pub struct SearchFilterOptions {
+    pub hide_shorts: bool = false
+    pub hide_mixes: bool = false
+}
+
+@derive(Copy)
+pub struct SearchFilterFacts {
+    pub empty_lockup: bool = false
+    pub shorts: bool = false
+    pub mix: bool = false
+}
+
+pub struct SearchGroupSelection {
+    pub title: Option<str>
+    pub continuation: Option<str>
+    pub positions: Option<Vec<u64>>
+}
+
+pub fn SearchGroupSelection.is_empty(group: SearchGroupSelection) -> bool {
+    let .Some(positions) = group.positions else { return true }
+    positions.is_empty()
+}
+
+pub fn select_search_groups(sections: Option<Vec<SearchSection>>, options: SearchFilterOptions) -> Option<Vec<SearchGroupSelection>> {
+    let .Some(entries) = sections else { return .None }
+    let groups: Vec<SearchGroupSelection> = Vec.with_capacity(entries.len())
+    for section in entries {
+        let positions: Option<Vec<u64>> = if section.wrappers is .Some(wrappers) {
+            let kept: Vec<u64> = []
+            for i in 0..wrappers.len() {
+                let .Some(wrapper) = wrappers[i] else { continue }
+                let facts = wrapper.filter_facts
+                if facts.empty_lockup || (options.hide_shorts && facts.shorts) || (options.hide_mixes && facts.mix) {
+                    continue
+                }
+                kept.push(i)
+            }
+            .Some(kept)
+        } else { .None }
+        groups.push(SearchGroupSelection {
+            title: section.title.clone(), continuation: section.continuation.clone(), positions: positions
+        })
+    }
+    .Some(groups)
+}
+
+priv fn first_overlay_field(overlays: Option<view std.json.Value>, keys: [str]) -> Option<view std.json.Value> {
+    let .Some(list) = overlays else { return .None }
+    if !list.is_array() { return .None }
+    for i in 0..list.len() {
+        let value = list.at_view(i)
+        for key in keys {
+            value = field(value, key)
+        }
+        if value is .Some(entry) && !entry.is_null() { return .Some(entry) }
+    }
+    .None
+}
+
+priv fn lockup_badge(overlays: Option<view std.json.Value>) -> Option<view std.json.Value> {
+    let .Some(list) = overlays else { return .None }
+    for i in 0..list.len() {
+        let overlay = list.at_view(i)
+        let primary = field(field(overlay, "thumbnailOverlayBadgeViewModel"), "thumbnailBadges")
+        let bottom = field(field(overlay, "thumbnailBottomOverlayViewModel"), "badges")
+        for candidate in [primary, bottom] {
+            if candidate is .Some(badges) && badges.is_array() {
+                return first_overlay_field(candidate, ["thumbnailBadgeViewModel"])
+            }
+        }
+    }
+    .None
+}
+
+priv fn empty_lockup(lockup: Option<view std.json.Value>) -> bool {
+    let image = field(lockup, "contentImage")
+    let primary = field(image, "thumbnailViewModel")
+    let thumbnail = if primary is .Some(view_model) && view_model.is_object() {
+        primary
+    } else {
+        let collection = field(image, "collectionThumbnailViewModel")
+        field(field(collection, "primaryThumbnail"), "thumbnailViewModel")
+    }
+    let overlays = field(thumbnail, "overlays")
+    let .Some(percent) = first_overlay_field(overlays, ["thumbnailBottomOverlayViewModel", "progressBar",
+        "thumbnailOverlayProgressBarViewModel", "startPercent"]) else { return false }
+    let full = if percent.as_str_view() is .Some(number) {
+        (std.num.parse_f64(number) ?? -1.0) == 100.0
+    } else {
+        percent.as_f64() == .Some(100.0)
+    }
+    if !full { return false }
+    let .Some(label) = field(lockup_badge(overlays), "text") else { return true }
+    label.is_null()
+}
+
+priv fn string_is(value: Option<view std.json.Value>, expected: str) -> bool {
+    let .Some(entry) = value else { return false }
+    let .Some(text) = entry.as_str_view() else { return false }
+    text == expected
+}
+
+priv fn search_filter_facts(item: std.json.Value) -> SearchFilterFacts {
+    let lockup = renderer(item, ["lockupViewModel"])
+    let tile = renderer(item, ["tileRenderer"])
+    let tile_header = field(field(tile, "header"), "tileHeaderRenderer")
+    let tile_overlays = field(tile_header, "thumbnailOverlays")
+    let lockup_type = field(lockup, "contentType")
+    let shorts = if renderer(item, ["reelItemRenderer", "shortsLockupViewModel"]).is_some() {
+        true
+    } else if video_renderer(item) is .Some(video) {
+        string_is(first_overlay_field(video.get_view("thumbnailOverlays"),
+            ["thumbnailOverlayTimeStatusRenderer", "style"]), "SHORTS")
+    } else if tile.is_some() {
+        let reel = field(field(tile, "onSelectCommand"), "reelWatchEndpoint")
+        let player = field(field(reel, "overlay"), "reelPlayerOverlayRenderer")
+        string_is(first_overlay_field(tile_overlays, ["thumbnailOverlayTimeStatusRenderer", "style"]), "SHORTS")
+            || string_is(field(tile, "style"), "TILE_STYLE_YTLR_SHORTS")
+            || string_is(field(player, "style"), "REEL_PLAYER_OVERLAY_STYLE_SHORTS")
+    } else {
+        string_is(lockup_type, "LOCKUP_CONTENT_TYPE_SHORT")
+    }
+    let mix = if tile.is_some() {
+        string_is(first_overlay_field(tile_overlays, ["thumbnailOverlayTimeStatusRenderer", "icon", "iconType"]), "MIX")
+    } else {
+        string_is(lockup_type, "LOCKUP_CONTENT_TYPE_PLAYLIST")
+    }
+    SearchFilterFacts { empty_lockup: empty_lockup(lockup), shorts: shorts, mix: mix }
+}
