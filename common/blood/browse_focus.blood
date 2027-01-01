@@ -1,0 +1,61 @@
+namespace number_seek
+
+pub struct BrowseFocusRow {
+    pub id: u64
+    pub cards: Vec<u64>
+    pub first_card_entry: bool
+}
+
+@derive(Copy)
+pub struct BrowseFocus {
+    pub row: u64
+    pub column: u64
+    pub row_id: u64
+    pub card_id: u64
+}
+
+@derive(Copy)
+pub enum BrowseDirection { Right, Left, Down, Up }
+
+@derive(Copy)
+pub enum BrowseFocusMove {
+    Moved(BrowseFocus),
+    MissingInput,
+    OutOfBounds,
+    StaleFocus,
+    Unsupported,
+}
+
+pub fn move_browse_focus(rows: [BrowseFocusRow], current: Option<BrowseFocus>,
+    direction: Option<BrowseDirection>) -> BrowseFocusMove {
+    let .Some(focus) = current else { return .MissingInput }
+    let .Some(key) = direction else { return .MissingInput }
+    if focus.row >= rows.len() { return .OutOfBounds }
+    let row = rows[focus.row]
+    if focus.column >= row.cards.len() { return .OutOfBounds }
+    if row.id != focus.row_id || row.cards[focus.column] != focus.card_id {
+        return .StaleFocus
+    }
+
+    let (next_row, next_column) = match key {
+        .Right => (focus.row, focus.column + 1),
+        .Left => {
+            if focus.column == 0 { return .Unsupported }
+            (focus.row, focus.column - 1)
+        },
+        .Down => (focus.row + 1, focus.column),
+        .Up => {
+            if focus.row == 0 { return .Unsupported }
+            (focus.row - 1, focus.column)
+        },
+    }
+    if next_row >= rows.len() { return .Unsupported }
+    let target = rows[next_row]
+    if next_column >= target.cards.len() { return .Unsupported }
+    if next_row != focus.row && (next_column != 0 || !target.first_card_entry) {
+        return .Unsupported
+    }
+    .Moved(BrowseFocus {
+        row: next_row, column: next_column, row_id: target.id, card_id: target.cards[next_column],
+    })
+}
