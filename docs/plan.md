@@ -102,6 +102,16 @@ Compare the first two fully visible cards in the settled left-to-right Browse ro
 
 `GridFragmentHelper` distributes the spare row width across the cards. `BaseCardView` pivots the focus zoom about the main image. Use the compiled Leanback small zoom fraction when rounding each edge. Substituting a literal 1.10 moves the title top by one pixel. Check the image, clip strip, information field and both text rectangles in the focused and unfocused states. Leave text measurement, artwork, transitions and other layouts with the original renderer.
 
+## Fire TV intent delivery
+
+The [probe](../tools/intent/AndroidManifest.xml) uses the same `singleInstance` launch mode as Splash. The Blood controller recognizes a fixed set of inputs. It dispatches a new action once at creation. Resume and restoration only report what Android supplied. The native host reads the intent on the main looper and records process and activity generations separately. It sends unhandled input back to Android.
+
+Build `tools/intent` with the pinned compiler as a release cdylib for `wasm32-unknown-unknown` with SIMD disabled. Validate the module and run `wasm2c -n probe` to generate `probe.c` and `probe.h`. Link the generated C with `activity.c`, the two WABT runtime sources and Android, log and math libraries for ARMv7 API 28. Use hidden visibility and `WASM_RT_USE_MMAP=0`. Package `lib/armeabi-v7a/libintentprobe.so` with the manifest, align and sign the isolated test APK. Check that it contains no DEX or permissions.
+
+On a clean test installation, start `local.blood.intent28/android.app.NativeActivity` explicitly with action `local.blood.intent28.A`. Send action B with the same prefix while the activity is open, then after Home. Compare the Intent28 log by process, activity and sequence. A and B have classes 2 and 3. Decision bit 8 means dispatch, 4 means observation, 16 means rejection and 32 requests finish. Check Back reaches phase 9.
+
+For a fresh creation on each launch, set the boolean extra `local.blood.intent28.FINISH` to true. Compare A then B after destruction with A then B in immediate succession. Require one dispatch per request in order. On AFTSSS, separate creations succeeded. With rapid launches the same activity received a second request but its resume snapshot still showed A. The original Splash handles this case in `onNewIntent`. Keep that entry point.
+
 ## Fire TV Browse probe
 
 Build the [standalone probe](../tools/browse/README.md) on a clean stage. The Blood controller binds two synthetic cards at a time. A NativeActivity uses Android views on the main thread to measure and display them. It forwards D-pad events to Blood and saves the selected row and card together.
@@ -125,6 +135,14 @@ Left and Right move one card within a row. Up and Down from the first card requi
 Run `tv replay-fire-metrics DIR` with separate API 28 captures named `launch.log`, `mem.log` and `gfx.log`. Use the complete output from `am start -W` for the F-Droid Splash activity and `dumpsys meminfo` and `dumpsys gfxinfo` for the F-Droid package. The final activity must be Browse. Keep each run in its own directory.
 
 Read the launch times separately. The API 28 launch record omits the process ID and launch state. Match the memory and graphics process IDs and check both memory totals against the summary. Compare runs only when the inputs and sampling schedule match.
+
+## Fire TV card replay
+
+Capture both sides on AFTSSS. Follow the [focus replay](#fire-tv-focus-replay) sequence and filenames with the original F-Droid debug app. Keep the older AFTKA captures separate. Put the five new references and six [probe hierarchies](../tools/browse/README.md) in one directory. Name the probe files initial.xml, right.xml, left.xml, down.xml, return.xml and up.xml. Use return.xml for the first capture after Home and reopen.
+
+Run `tv replay-fire-cards DIR`. Expect `rectangles=72`. The checker compares six rectangles per card across two columns and six states. It uses the focused row in the original and the horizontal position in the probe. Down and Return must both show Live on the left and progress on the right. The other states require New on the right and progress on the left. A stale row can have identical bounds.
+
+Keep captures private. This check does not compare text content, progress percentage, rendered pixels or key events. Removing the command, card checks and tests and restoring focus.blood leaves the device apps unchanged.
 
 ## Fire TV focus replay
 

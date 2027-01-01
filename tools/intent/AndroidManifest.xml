@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="local.blood.intent28" android:versionCode="1" android:versionName="1">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="28" />
+    <application android:hasCode="false" android:label="Intent 28">
+        <activity android:name="android.app.NativeActivity"
+            android:exported="true" android:launchMode="singleInstance"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|layoutDirection">
+            <meta-data android:name="android.app.lib_name" android:value="intentprobe" />
+        </activity>
+    </application>
+</manifest>
