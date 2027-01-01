@@ -10,7 +10,7 @@ The Fire TV APK must contain no Java or Kotlin bytecode, including third-party c
 
 Keep the original player and all reference builds and checks. Other devices, API levels, ABI splits, universal packages and additional flavors follow the Fire TV milestone. Their open findings remain recorded. A pass on one device covers only that configuration.
 
-Use Blood 0.0.28 for the app, tools and checks. Look up each capability in the installed standard library, packages and available Blood projects. Try it on the real input. Record the result and any gap before writing a replacement or adding a native dependency.
+Use Blood 0.0.29 for the app, tools and checks. Look up each capability in the installed standard library, packages and available Blood projects. Try it on the real input. Record the result and any gap before writing a replacement or adding a native dependency.
 
 ## After the Fire TV milestone
 

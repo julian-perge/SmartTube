@@ -4,7 +4,7 @@ This isolated diagnostic displays the first two cards of a synthetic row on AFTS
 
 ## Build from the repository root
 
-Use Blood 0.0.28, JDK 21, Android platform 34, build tools 34.0.0 and NDK 29.0.14206865. Set ANDROID_HOME, JAVA_HOME and NDK to those installations. Set HOST to the host directory name in the NDK toolchain. The following commands use Bash, zip, unzip, cmp and WABT 1.0.37. Use the matching wasm2c runtime sources for W and the directory containing wasm-rt.h for INC.
+Use Blood 0.0.29, JDK 21, Android platform 34, build tools 34.0.0 and NDK 29.0.14206865. Set ANDROID_HOME, JAVA_HOME and NDK to those installations. Set HOST to the host directory name in the NDK toolchain. The following commands use Bash, zip, unzip, cmp and WABT 1.0.37. Use the matching wasm2c runtime sources for W and the directory containing wasm-rt.h for INC.
 
 ```bash
 set -euo pipefail
