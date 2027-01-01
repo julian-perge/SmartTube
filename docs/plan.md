@@ -84,7 +84,7 @@ Build the [API 28 player](../tools/player/fire/) in a temporary workspace with t
 
 ## Browse card bounds
 
-Compare the first two fully visible cards in the settled left-to-right Browse row on AFTSSS. The reference screen is 1920 by 1080 at 320 dpi. Measure the title, content and clip heights before zoom. The captured values are 92, 72 and 41 pixels. The model rejects other measurements and columns.
+Compare the first two fully visible cards in the settled left-to-right Browse row on AFTSSS. The reference screen is 1920 by 1080 at 320 dpi. Measure the title, content and clip heights before zoom. The model uses fixed heights of 92, 72 and 41 pixels from the earlier AFTKA measurements. On AFTSSS, compare the resulting rectangles with the hierarchy for each focus state. The model rejects other measurements and columns.
 
 `GridFragmentHelper` distributes the spare row width across the cards. `BaseCardView` pivots the focus zoom about the main image. Use the compiled Leanback small zoom fraction when rounding each edge. Substituting a literal 1.10 moves the title top by one pixel. Check the image, clip strip, information field and both text rectangles in the focused and unfocused states. Leave text measurement, artwork, transitions and other layouts with the original renderer.
 
@@ -321,7 +321,7 @@ Keep a missing left codec error separate from an empty selection. Android still 
 
 Use `aftka_aac_slice` for the measured 48 kHz stereo AAC-LC fixture on AFTKA and AFTSSS. Supply the zero-based decoded packet index from the start of the clip, the Android output timestamp in microseconds and the decoded frame count. Each packet contains 1,024 interleaved PCM frames. The AFTKA decoder removed one priming packet and reported a first output timestamp of 21,333 microseconds. The AFTSSS run accepted the same mapping within the one-microsecond tolerance. Do not subtract that delay again from a timeline that already starts at zero.
 
-The helper rounds to the nearest sample within one microsecond and checks packet order before calling `pcm_window`. At 30 seconds the first slice starts 256 frames into decoded packet 1,407. The full clip ends halfway through the last packet. Check the packet count and the final submitted length at the caller. Other timestamp conventions, partial packets and sink timing need separate checks.
+The helper rounds to the nearest sample within one microsecond and checks packet order before calling `pcm_window`. At 30 seconds the first slice starts 256 frames into the packet at index 1,406. This is the 1,407th decoded packet. The full clip ends 512 frames into the packet at index 4,687. Check the packet count and the final submitted length at the caller. Other timestamp conventions, partial packets and sink timing need separate checks.
 
 ## Decoded audio frames
 

@@ -1,5 +1,5 @@
 scenario	variant	abi	api	reference	observed	reason	evidence
-First picture with static audio on AFTSSS	Combined diagnostic	armeabi-v7a	28	Dispatch at most 16666667 ns late	24166294 and 26643731 ns late	The first positive timestamp already represented over 23 ms of playback	STATUS.md
+First picture with static audio on AFTSSS	Combined diagnostic	armeabi-v7a	28	Dispatch at most 16666667 ns late	24166294 and 26643731 ns late	Cause unresolved. First positive audio positions were 1129 and 1185 frames at 48000 Hz.	STATUS.md
 Distinct subtitle codec strings containing non-ASCII text	Original selector and offline matcher	host	JDK 11	Java shortens the codec names	UnsupportedSubtitleCodec	The offline matcher defers unequal non-ASCII codec strings	plan.md#subtitle-group-selection
 Subtitle labels outside the shared casing range	Original subtitle selector and offline comparison	host	JDK 11	Java lowercases the labels	UnsupportedSubtitleCasing	The shared helper covers a limited set of characters	plan.md#subtitle-track-comparison
 Audio language requiring contextual Greek sigma	Offline language filter	host	JVM	Java evaluates the language match	Blood reports Unsupported	The offline reader cannot determine the contextual lowercase form	plan.md#audio-language-filtering

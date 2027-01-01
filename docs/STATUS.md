@@ -6,7 +6,9 @@ The first delivery target is the AFTSSS Fire TV Stick on build PS7718.5828N, API
 
 Keep the earlier AFTKA results separate. On AFTSSS, the original F-Droid debug app and the layout probe matched all 60 card rectangles across five focus states. The probe used solid colors. Text, artwork and transitions remain open.
 
-On the same silent AVC clip, the instrumented original and the Blood diagnostic both consumed key 3 and requested 30,000 ms. The paused picture matched after Home. In a separate run, all 659 pictures from 34.1 seconds through the last frame had matching display receipts within the lateness limit. Combined audio and video still missed the opening deadline on two runs.
+On the same silent AVC clip, the instrumented original and the Blood diagnostic both consumed key 3 and requested 30,000 ms. The paused picture matched after Home. In a separate run, all 659 pictures from 34.1 seconds through the last frame had matching display receipts within the lateness limit. The longer lifecycle trace had extra Home events after playback ended and failed the timing checker's required closing sequence.
+
+Combined audio and video remain open. One run reached the full audio playback head but lacked the last display receipt. Two more runs missed the opening deadline. Neither the silent clip nor the audio head proves synchronization.
 
 | Check | Observation |
 | --- | --- |
