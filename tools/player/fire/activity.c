@@ -18,9 +18,10 @@ typedef struct w2c_env {
     jmethodID release_codec, release_extractor;
     jmethodID discard_output, timed_output;
     int frame, broken;
-    int output_index, playing, eos, submitted, delay;
+    int output_index, playing, eos, submitted;
     int last_output, ended, active;
     int64_t target, position, pts;
+    int64_t previous_position, queued_ns;
     int64_t anchor_us, anchor_ns;
     FILE *output;
     int32_t previous, state;
@@ -178,8 +179,8 @@ static int prepare(Host *h) {
     cls = ref((*e)->FindClass(e,"android/media/MediaCodec$BufferInfo"));
     h->info = construct(cls,"()V");
     h->last_output = h->ended = 0;
-    h->eos = h->submitted = h->playing = h->delay = 0;
-    h->position = 0;
+    h->eos = h->submitted = h->playing = 0;
+    h->position = h->previous_position = h->queued_ns = 0;
     h->target = -1;
     h->output_index = -1;
     h->anchor_ns = 0;
@@ -262,7 +263,7 @@ static int operate(Host *h, u32 op, int64_t value, int64_t *result) {
         trace("seek_us=%lld sync_us=%lld",(long long)target,(long long)sync);
         trace("trial=pending");
         h->target = target;
-        h->eos = h->delay = 0;
+        h->eos = 0;
         h->anchor_ns = 0;
         break;
     }
@@ -271,7 +272,6 @@ static int operate(Host *h, u32 op, int64_t value, int64_t *result) {
     case 6: case 7:
         require(!h->ended);
         h->playing = op == 6;
-        h->delay = 0;
         h->anchor_ns = 0;
         break;
     case 9:
@@ -285,7 +285,9 @@ static int operate(Host *h, u32 op, int64_t value, int64_t *result) {
             require(*result > 0);
             (*e)->CallVoidMethod(e,p,h->timed_output,h->output_index,(jlong)value);
             require(!failed(h,__LINE__));
+            h->previous_position = h->position;
             h->position = h->pts;
+            h->queued_ns = value;
             h->target = -1;
         } else {
             (*e)->CallVoidMethod(e,p,h->discard_output,h->output_index,(jboolean)0);
@@ -309,6 +311,8 @@ static int operate(Host *h, u32 op, int64_t value, int64_t *result) {
         *result = h->anchor_us;
         break;
     case 15: *result = nano_time(); break;
+    case 16: *result = h->queued_ns; break;
+    case 17: *result = h->previous_position; break;
     default: return 0;
     }
     return 1;
@@ -359,7 +363,7 @@ static void command(struct android_app *app, int32_t cmd) {
     if (h->broken) return;
     if (cmd == APP_CMD_PAUSE || cmd == APP_CMD_RESUME) {
         h->active = cmd == APP_CMD_RESUME;
-        h->anchor_ns = h->delay = 0;
+        h->anchor_ns = 0;
         if (!h->active) h->previous = AKEY_EVENT_ACTION_UP;
     }
     if (cmd == APP_CMD_INIT_WINDOW) {
@@ -395,10 +399,11 @@ void android_main(struct android_app *app) {
     }
     while (!app->destroyRequested) {
         struct android_poll_source *source = NULL;
-        int delay = h->active && h->player ? (int32_t)w2c_media_poll_delay(&h->runtime,h->playing,h->target,h->delay) : -1;
+        int delay = -1;
+        if (h->active && h->player && (int32_t)w2c_media_poll_delay(&h->runtime,h->playing,h->target,0) >= 0)
+            delay = w2c_media_sample(&h->runtime,h->target);
         int poll = ALooper_pollOnce(delay, NULL, NULL, (void **)&source);
         if (poll >= 0 && source) source->process(app, source);
-        if (delay >= 0 && poll == ALOOPER_POLL_TIMEOUT) h->delay = w2c_media_sample(&h->runtime,h->target);
     }
     if (!release(h)) {
         trace("trial_failed cleanup");

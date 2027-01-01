@@ -162,7 +162,12 @@ pub fn lifecycle(opening: i32, saved: i64, playing: i32, target_us: i64) -> i64 
 priv fn window(opening: i32, saved: i64, playing: i32, target_us: i64,
     player: (i32, i64) -> i64, report: str -> ()) -> i64 {
     if opening == 0 {
-        let position = if target_us >= 0 { target_us / 1000 } else { player(4, 0) }
+        let position_us = if target_us >= 0 {
+            target_us
+        } else if player(16, 0) > player(15, 0) {
+            player(17, 0)
+        } else { player(4, 1) }
+        let position = position_us / 1000
         let ok = player(8, 0)
         report("release position=$position ok=$ok playing=$playing")
         return position
@@ -203,6 +208,26 @@ test "paused Home keeps the pending request and failed restore never starts" {
         if op == 3 { 0 } else { 1 }
     }, { _ => () })
     assert calls == [0, 3]
+}
+
+test "Home saves the last due frame when a later one is queued" {
+    let deadline: i64 = 1000000000000
+    for now in [deadline - 1, deadline] {
+        for playing in [0i32, 1] {
+            let saved = window(0, -1, playing, -1, { op, value =>
+                if op == 16 { return deadline }
+                if op == 15 { return now }
+                if op == 17 { return 32200000 }
+                if op == 4 {
+                    assert value == 1
+                    return 32300000
+                }
+                assert op == 8
+                1
+            }, { _ => () })
+            assert saved == (if now < deadline { 32200 } else { 32300 })
+        }
+    }
 }
 
 test "single press adapter" {
@@ -266,30 +291,30 @@ priv fn timely(requested_ns: i64, dispatch_ns: i64) -> bool {
 
 priv fn dispatch(pts: i64, target_us: i64, player: (i32, i64) -> i64, report: str -> ()) -> i32 {
     let now = player(15, 0)
+    let queued_ns = player(16, 0)
     let anchor_ns = player(13, -1)
+    let start_ns = if anchor_ns == 0 { std.num.max(now, queued_ns) } else { anchor_ns }
     let anchor_us = if anchor_ns == 0 {
         let start_us = if target_us >= 0 { pts } else { player(4, 1) }
         let _ = player(14, start_us)
-        let _ = player(13, now)
+        let _ = player(13, start_ns)
         start_us
     } else { player(14, -1) }
-    let start_ns = if anchor_ns == 0 { now } else { anchor_ns }
     if now <= 0 || pts < anchor_us || pts - anchor_us > (std.i64.MAX - start_ns) / 1000 {
         report("invalid clock pts_us=$pts anchor_us=$anchor_us anchor_ns=$start_ns now_ns=$now")
         let _ = player(12, 0)
         return 0
     }
     let requested_ns = start_ns + (pts - anchor_us) * 1000
-    let early_ns = requested_ns - now
-    if early_ns > 10000000 {
-        let wait_ns = early_ns - 10000000
+    let wait_ns = std.num.max(requested_ns - 40000000, queued_ns) - now
+    if wait_ns > 0 {
         return ((std.num.min(wait_ns, 50000000) + 999999) / 1000000).to_i32()
     }
     let dispatch_ns = player(10, requested_ns)
     let result: i32 = if dispatch_ns > 0 { 1 } else { 0 }
     report("output_us=$pts target_us=$target_us render=true ok=$result requested_ns=$requested_ns dispatch_ns=$dispatch_ns")
     if !timely(requested_ns, dispatch_ns) {
-        report("deadline_failed pts_us=$pts requested_ns=$requested_ns dispatch_ns=$dispatch_ns")
+        report("deadline_failed pts_us=$pts requested_ns=$requested_ns dispatch_ns=$dispatch_ns ready_ns=$now")
         let _ = player(12, 0)
         return 0
     }
@@ -318,7 +343,7 @@ test "last picture remains eligible and empty EOS fails an outstanding seek" {
     let delay = output(30000000, { op, value =>
         if op == 9 { return 30000000 }
         if op == 15 { return now }
-        if op == 13 || op == 14 { return 0 }
+        if op == 13 || op == 14 || op == 16 { return 0 }
         assert op == 10
         releases.push(value)
         now
@@ -362,20 +387,22 @@ test "reject early presentation and detect a late frame" {
 test "dispatch keeps its anchor and rejects a one nanosecond excess" {
     let anchor: i64 = 100000000000
     let deadline = anchor + 100000000
-    let now = deadline - 11000000
+    let now = deadline - 41000000
     let dispatched = false
     let failed = false
     let lateness: Vec<i64> = [16666667, 16666668]
     for late in lateness {
         assert dispatch(30100000, -1, { op, _ =>
             if op == 15 { return now }
+            if op == 16 { return 0 }
             if op == 13 { return anchor }
             if op == 14 { return 30000000 }
             assert false
             0
         }, { _ => () }) == 1
         let _ = dispatch(30100000, -1, { op, value =>
-            if op == 15 { return deadline - 10000000 }
+            if op == 15 { return deadline - 40000000 }
+            if op == 16 { return 0 }
             if op == 13 { return anchor }
             if op == 14 { return 30000000 }
             if op == 10 {
@@ -389,4 +416,45 @@ test "dispatch keeps its anchor and rejects a one nanosecond excess" {
         }, { _ => () })
         assert dispatched && failed == (late == 16666668)
     }
+}
+
+test "input wake rechecks the same deadline within the submission window" {
+    let deadline: i64 = 1000000000000
+    let count: i32 = 0
+    for now in [deadline - 41000000, deadline - 24000000] {
+        let delay = dispatch(32300000, -1, { op, value =>
+            if op == 13 { return deadline - 100000000 }
+            if op == 14 { return 32200000 }
+            if op == 15 { return now }
+            if op == 16 { return deadline - 100000000 }
+            assert op == 10 && value == deadline
+            count += 1
+            now
+        }, { _ => () })
+        assert delay == (if now < deadline - 40000000 { 1 } else { 0 })
+    }
+    assert count == 1
+}
+
+test "a future submission gates the next release and the resume anchor" {
+    let queued: i64 = 1000000000000
+    let now = queued - 20000000
+    assert dispatch(32301000, -1, { op, _ =>
+        if op == 13 || op == 16 { return queued }
+        if op == 14 { return 32300000 }
+        if op == 15 { return now }
+        assert false
+        0
+    }, { _ => () }) == 20
+    let saved_anchor: i64 = 0
+    assert dispatch(32400000, -1, { op, value =>
+        if op == 15 { return now }
+        if op == 16 { return queued }
+        if op == 4 { return 32300000 }
+        if op == 14 { return value }
+        assert op == 13
+        if value >= 0 { saved_anchor = value }
+        saved_anchor
+    }, { _ => () }) == 50
+    assert saved_anchor == queued
 }
