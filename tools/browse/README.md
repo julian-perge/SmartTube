@@ -8,13 +8,14 @@ Use Blood 0.0.28, JDK 21, Android platform 34, build tools 34.0.0 and NDK 29.0.1
 
 ```bash
 set -euo pipefail
-D=$(mktemp -d "${TMPDIR:-/tmp}/browse.XXXXXXXX")
+ROOT=$(mktemp -d "${TMPDIR:-/tmp}/browse.XXXXXXXX")
+D="$ROOT/stage"
 mkdir -p "$D/common" "$D/out/lib/armeabi-v7a"
 cp -R common/blood "$D/common/"
 cp -R tools/browse/app tools/browse/res "$D/"
 cp tools/browse/{activity.c,AndroidManifest.xml,stable.txt} tools/player/workspace.blood "$D/"
 cd "$D"
-export BLOOD_DB="$D/db" BLOOD_JOBS=2 BLOOD_NO_VERDICT_CACHE=1
+export BLOOD_DB="$ROOT/db" BLOOD_JOBS=2 BLOOD_NO_VERDICT_CACHE=1
 T=$NDK/toolchains/llvm/prebuilt/$HOST/bin
 A=$ANDROID_HOME/build-tools/34.0.0
 blood --frozen check
@@ -37,12 +38,13 @@ zip -0 -X base.apk lib/armeabi-v7a/libbrowse.so
 "$A/zipalign" -c -p 4 browse.apk
 "$A/aapt2" dump permissions browse.apk
 "$A/aapt2" dump resources browse.apk
+"$A/aapt2" dump xmltree browse.apk --file res/layout/card.xml
 unzip -Z1 browse.apk | LC_ALL=C sort > actual
 printf '%s\n' AndroidManifest.xml META-INF/MANIFEST.MF META-INF/PROBE.RSA META-INF/PROBE.SF lib/armeabi-v7a/libbrowse.so res/layout/card.xml res/layout/screen.xml resources.arsc | cmp - actual
 unzip -p browse.apk lib/armeabi-v7a/libbrowse.so | cmp - lib/armeabi-v7a/libbrowse.so
 ```
 
-Check that the compiled IDs agree with stable.txt. The APK must contain only the listed entries and request no permissions. Keep the test signing key disposable.
+Check that the compiled IDs agree with stable.txt. Look up the IDs for main_image, clip_info and progress in the resource table and locate those elements in the compiled layout. Require heights of 221, 41 and 6 px respectively. Changing clip_info to 42 px must fail this check even when the IDs still match. The APK must contain only the listed entries and request no permissions. Keep the test signing key disposable.
 
 ## Verify on the Stick
 
