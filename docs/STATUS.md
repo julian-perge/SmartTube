@@ -63,6 +63,7 @@ The first delivery target is the AFTKA Fire TV Stick on build PS7713.5443N, API 
 | [DASH format selection](plan.md#dash-format-selection) | The offline selector orders one video or audio set at a time. The original parser still builds manifests and the player still selects tracks. |
 | [DASH seek ranges](plan.md#dash-seek-ranges) | Blood combines the first representation indexes for one period. The original player still supplies manifest updates and live timing. |
 | [Finite DASH indexes](plan.md#finite-dash-indexes) | Blood matched 59 lookups and 27 start and duration pairs for fixed templates and expanded timelines. The comparison excludes XML parsing and live updates. |
+| [Fire TV AAC timestamps](plan.md#fire-tv-aac-timestamps) | The offline mapping selected the 3,360,000 frames after the 30-second seek and a shorter window of 720,384 frames. It assumes the observed priming behavior. |
 | [Decoded audio frames](plan.md#decoded-audio-frames) | The [offline helper](plan.md#decoded-audio-frames) selected 3,360,000 contiguous frames after a 30-second seek in silent AAC. The device decoder and audio clock still need separate checks. |
 | [DASH window timing](plan.md#dash-window-timing) | Blood computes the window offset, duration and raw default from supplied period bounds and a clock reading. Android still obtains and refreshes those inputs. |
 | [DASH default position](plan.md#dash-default-position) | Blood projects a supplied default and snaps to a video segment across periods. It distinguishes a projection past the end from unsupported input. |
