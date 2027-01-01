@@ -1,0 +1,125 @@
+namespace number_seek
+
+@derive(Copy)
+pub enum BrowseRowKind { Hidden, Ordinary, Unsupported }
+
+pub struct BrowseHomeGroup {
+    pub id: u64
+    pub source_position: u64
+    pub group_position: u64
+    pub title: Option<str>
+    pub kind: BrowseRowKind
+    pub first_card_entry: bool
+    pub videos: Vec<BrowseHomeVideo>
+}
+
+pub struct BrowseHomeVideo {
+    pub id: u64
+    pub source_position: u64
+    pub eligible: bool
+    pub duplicate_key: Option<u64>
+    pub title: Option<str>
+    pub subtitle: Option<str>
+    pub card_artwork: Option<str>
+    pub background_artwork: Option<str>
+    pub percent_watched: f32
+    pub resolved_display_progress: Option<f32>
+    pub has_new_content: bool
+    pub is_live: bool
+    pub is_shorts: bool
+    pub is_upcoming: bool
+    pub badge: Option<str>
+}
+
+pub struct BrowsePresentationCard {
+    pub id: u64
+    pub source_position: u64
+    pub title: Option<str>
+    pub subtitle: Option<str>
+    pub card_artwork: Option<str>
+    pub background_artwork: Option<str>
+    pub overlay: CardOverlayInput
+}
+
+pub struct BrowsePresentationRow {
+    pub id: u64
+    pub source_position: u64
+    pub group_position: u64
+    pub title: str
+    pub cards: Vec<BrowsePresentationCard>
+}
+
+pub struct BrowseRows {
+    pub presentation: Vec<BrowsePresentationRow>
+    pub focus: Vec<BrowseFocusRow>
+}
+
+@derive(Copy)
+pub enum BrowseRowsError { Unsupported, AmbiguousRowId, AmbiguousCardId }
+
+priv fn browse_row_title(title: Option<str>, section: Option<str>, suggestions: str) -> str {
+    let resolved = if title.is_some() { title.clone() } else { section.clone() }
+    if resolved is .Some(text) {
+        if !text.is_empty() { return text }
+    }
+    suggestions.clone()
+}
+
+priv fn browse_presentation_card(video: BrowseHomeVideo, preview_mode: i32) -> BrowsePresentationCard {
+    let display_progress = if video.percent_watched == -1.0 {
+        video.resolved_display_progress ?? video.percent_watched
+    } else { video.percent_watched }
+    BrowsePresentationCard {
+        id: video.id, source_position: video.source_position,
+        title: video.title.clone(), subtitle: video.subtitle.clone(),
+        card_artwork: video.card_artwork.clone(), background_artwork: video.background_artwork.clone(),
+        overlay: CardOverlayInput {
+            percent_watched: display_progress, has_new_content: video.has_new_content,
+            is_live: video.is_live, is_shorts: video.is_shorts, is_upcoming: video.is_upcoming,
+            custom_badge: video.badge.clone(), preview_mode: preview_mode,
+        },
+    }
+}
+
+pub fn project_home_browse_rows(groups: [BrowseHomeGroup], section: Option<str>,
+    suggestions: str, preview_mode: i32) -> BrowseRows fails { BrowseRowsError } {
+    let presentation: Vec<BrowsePresentationRow> = []
+    let focus: Vec<BrowseFocusRow> = []
+    let row_ids = Set.new<u64>()
+    for group in groups {
+        match group.kind {
+            .Hidden => continue,
+            .Unsupported => fail .Unsupported,
+            .Ordinary => (),
+        }
+        let cards: Vec<BrowsePresentationCard> = []
+        let handles: Vec<u64> = []
+        let duplicate_keys = Set.new<u64>()
+        let card_ids = Set.new<u64>()
+        let shorts_layout = true
+        for video in group.videos {
+            if !video.eligible { continue }
+            if group.group_position == 0 && (video.percent_watched == 10.0 || video.percent_watched > 95.0) {
+                continue
+            }
+            if video.duplicate_key is .Some(key) {
+                if !duplicate_keys.insert(key) { continue }
+            }
+            if !card_ids.insert(video.id) { fail .AmbiguousCardId }
+            if cards.len() < 8 && !video.is_shorts { shorts_layout = false }
+            cards.push(browse_presentation_card(video, preview_mode))
+            handles.push(video.id)
+        }
+        if cards.is_empty() { continue }
+        if shorts_layout { fail .Unsupported }
+        if !row_ids.insert(group.id) { fail .AmbiguousRowId }
+        presentation.push(BrowsePresentationRow {
+            id: group.id, source_position: group.source_position, group_position: group.group_position,
+            title: browse_row_title(group.title, section, suggestions), cards: cards,
+        })
+        focus.push(BrowseFocusRow {
+            id: group.id, cards: handles, first_card_entry: group.first_card_entry,
+        })
+    }
+    BrowseRows { presentation: presentation, focus: focus }
+}

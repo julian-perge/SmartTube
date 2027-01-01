@@ -1,0 +1,190 @@
+namespace sidx
+
+@derive(Copy)
+pub enum PcmPositionError {
+    InvalidConfiguration
+    MissingObservation
+    InvalidHead
+}
+
+pub struct PcmPositionRead {
+    pub playing: bool
+    pub sample_head_us: Option<i64>
+    pub sample_time_us: i64
+    pub position_time_us: i64
+    pub fallback_head_us: Option<i64>
+    pub timestamp: Option<Option<RawTimestamp>>
+    pub latency_ms: Option<i32>
+    pub latency_failed: bool = false
+    pub source_ended: bool
+}
+
+@derive(Copy, Eq)
+pub enum PcmTimestampMismatch {
+    SystemTime
+    PositionFrames
+}
+
+@derive(Copy)
+pub struct PcmTimestampEvent {
+    pub mismatch: PcmTimestampMismatch
+    pub timestamp_frames: i64
+    pub timestamp_time_us: i64
+    pub sample_time_us: i64
+    pub sample_head_us: i64
+}
+
+pub struct PcmPositionResult {
+    pub position_us: i64
+    pub timestamp_event: Option<PcmTimestampEvent>
+    pub invalid_latency_us: Option<i64>
+}
+
+pub struct PcmPosition {
+    priv poller: TimestampPoller
+    priv sample_rate: i64
+    priv buffer_us: i64
+    priv has_latency_method: bool
+    priv latency_us: i64
+    priv last_latency_us: i64
+    priv offsets: [i64; 10]
+    priv count: u64
+    priv next_offset: u64
+    priv last_sample_us: i64
+    priv smoothed_us: i64
+}
+
+pub fn PcmPosition.new(sample_rate: i32, buffer_frames: i32, has_latency_method: bool, reset_ns: i64) -> PcmPosition fails { PcmPositionError } {
+    if sample_rate <= 0 || buffer_frames < 0 {
+        fail .InvalidConfiguration
+    }
+    PcmPosition {
+        poller: TimestampPoller.new(reset_ns)
+        sample_rate: sample_rate.to_i64()
+        buffer_us: buffer_frames.to_i64() * 1000000 / sample_rate.to_i64()
+        has_latency_method
+        latency_us: 0
+        last_latency_us: 0
+        offsets: [0; 10]
+        count: 0
+        next_offset: 0
+        last_sample_us: 0
+        smoothed_us: 0
+    }
+}
+
+pub fn PcmPosition.start(mut tracker: PcmPosition, reset_ns: i64) {
+    tracker.poller.reset(reset_ns)
+}
+
+pub fn PcmPosition.replace_track(mut tracker: PcmPosition, sample_rate: i32, buffer_frames: i32, reset_ns: i64) fails { PcmPositionError } {
+    let next = PcmPosition.new(sample_rate, buffer_frames, tracker.has_latency_method, reset_ns)?
+    next.last_latency_us = tracker.last_latency_us
+    tracker = next
+}
+
+pub fn PcmPosition.pause(mut tracker: PcmPosition, draining: bool, reset_clock_ns: () -> i64) -> bool {
+    tracker.smoothed_us = 0
+    tracker.count = 0
+    tracker.next_offset = 0
+    tracker.last_sample_us = 0
+    if draining {
+        return false
+    }
+    tracker.start(reset_clock_ns())
+    true
+}
+
+priv fn observed_head(head: Option<i64>) -> i64 fails { PcmPositionError } {
+    let .Some(us) = head else { fail .MissingObservation }
+    if us < 0 {
+        fail .InvalidHead
+    }
+    us
+}
+
+priv fn PcmPosition.frame_time(tracker: PcmPosition, frames: i64) -> i64 fails { std.Overflow } {
+    frames.checked_mul(1000000)? / tracker.sample_rate
+}
+
+priv fn outside_tolerance(delta: i64) -> bool {
+    delta > 5000000 || delta < -5000000
+}
+
+priv fn PcmPosition.validate_timestamp(mut tracker: PcmPosition, time_us: i64, head_us: i64, reset_clock_ns: () -> i64) -> Option<PcmTimestampEvent> fails { std.Overflow } {
+    let timestamp_time_us = tracker.poller.timestamp_time_us()
+    let timestamp_frames = tracker.poller.timestamp_frames()
+    let mismatch: PcmTimestampMismatch = if outside_tolerance(timestamp_time_us.checked_sub(time_us)?) {
+        .SystemTime
+    } else if outside_tolerance(tracker.frame_time(timestamp_frames)?.checked_sub(head_us)?) {
+        .PositionFrames
+    } else {
+        tracker.poller.accept(reset_clock_ns)
+        return .None
+    }
+    tracker.poller.reject()
+    .Some(PcmTimestampEvent {
+        mismatch
+        timestamp_frames
+        timestamp_time_us
+        sample_time_us: time_us
+        sample_head_us: head_us
+    })
+}
+
+pub fn PcmPosition.read(mut tracker: PcmPosition, input: PcmPositionRead, reset_clock_ns: () -> i64) -> PcmPositionResult fails { PcmPositionError, std.Overflow } {
+    let next = tracker.clone()
+    let timestamp_event: Option<PcmTimestampEvent> = .None
+    let invalid_latency_us: Option<i64> = .None
+    let head = if input.playing { observed_head(input.sample_head_us)? } else { 0 }
+    if head != 0 {
+        let now = input.sample_time_us
+        if now.checked_sub(next.last_sample_us)? >= 30000 {
+            next.offsets[next.next_offset] = head.checked_sub(now)?
+            next.next_offset = (next.next_offset + 1) % 10
+            next.count = std.num.min(next.count + 1, 10)
+            next.last_sample_us = now
+            next.smoothed_us = 0
+            for index in 0..next.count {
+                next.smoothed_us = next.smoothed_us.checked_add(next.offsets[index] / next.count.to_i64())?
+            }
+        }
+        if next.poller.poll_due(now, false)? {
+            let .Some(sample) = input.timestamp else { fail .MissingObservation }
+            if next.poller.poll(now, false, sample, reset_clock_ns)? == .Updated {
+                timestamp_event = next.validate_timestamp(now, head, reset_clock_ns)?
+            }
+        }
+        if next.has_latency_method && now.checked_sub(next.last_latency_us)? >= 500000 {
+            if input.latency_failed {
+                next.has_latency_method = false
+            } else {
+                let .Some(ms) = input.latency_ms else { fail .MissingObservation }
+                let measured = std.num.max(0, (ms.to_i64() * 1000).checked_sub(next.buffer_us)?)
+                next.latency_us = measured
+                if measured > 5000000 {
+                    invalid_latency_us = .Some(measured)
+                    next.latency_us = 0
+                }
+            }
+            next.last_latency_us = now
+        }
+    }
+    let position_us = if next.poller.has_timestamp() {
+        let time = next.frame_time(next.poller.timestamp_frames())?
+        if next.poller.is_advancing() {
+            time.checked_add(input.position_time_us.checked_sub(next.poller.timestamp_time_us())?)?
+        } else {
+            time
+        }
+    } else {
+        let time = if next.count == 0 {
+            observed_head(input.fallback_head_us)?
+        } else {
+            input.position_time_us.checked_add(next.smoothed_us)?
+        }
+        if input.source_ended { time } else { time.checked_sub(next.latency_us)? }
+    }
+    tracker = next
+    PcmPositionResult { position_us, timestamp_event, invalid_latency_us }
+}

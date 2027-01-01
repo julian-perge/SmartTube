@@ -82,6 +82,14 @@ Build the [API 28 player](../tools/player/fire/) in a temporary workspace with t
 3. Build the [standalone ARM64 player](../tools/player/) and compare the installed players on the same silent H.264 clip. Keep an instrumented original separate from the unmodified package. Capture the measured duration, key consumption, requested seek, playback position and subsequent frames. Removing the diagnostic and its CI step leaves SmartTube's links and player untouched.
 4. Run `blood test` in [common/blood](../common/blood/) to check the first playback decision. The package has no production callers. Removing it and its workflow step leaves the original handler intact.
 
+## Home row selection
+
+`common/blood/browse_rows.blood` builds presentation and focus rows from the same ordered Home groups. The caller supplies nonnegative group positions, visibility, eligibility, duplicate keys and display values. In Home group zero, `VideoGroup.isWatchedSuggestion` removes videos when the service reports exactly 10 percent or more than 95 percent watched. Later groups retain them. The first eligible copy keeps its original source position and artwork.
+
+When service progress is -1, the caller can supply a separate display percentage from local playback state. A card with 96 percent restored locally stays visible in group zero. The caller owns the state lookup and duration calculation.
+
+A null group title falls back to the section title. An empty result uses the localized Suggestions label. The projection defers rows whose first eight retained cards are all Shorts, or whose entire shorter list consists of Shorts. It rejects ambiguous handles. Service classification, group merging, measured binding and Android navigation remain separate.
+
 ## Video card overlays
 
 [Video card overlays](../common/blood/card_overlay.blood) returns ordered progress, badge and preview commands for each bind. Positive progress below one percent appears as one percent. Hiding progress or a badge leaves its previous value in the recycled view.
@@ -117,6 +125,14 @@ Left and Right move one card within a row. Up and Down from the first card requi
 Run `tv replay-fire-metrics DIR` with separate API 28 captures named `launch.log`, `mem.log` and `gfx.log`. Use the complete output from `am start -W` for the F-Droid Splash activity and `dumpsys meminfo` and `dumpsys gfxinfo` for the F-Droid package. The final activity must be Browse. Keep each run in its own directory.
 
 Read the launch times separately. The API 28 launch record omits the process ID and launch state. Match the memory and graphics process IDs and check both memory totals against the summary. Compare runs only when the inputs and sampling schedule match.
+
+## Fire TV card replay
+
+Capture both sides on AFTSSS. Follow the [focus replay](#fire-tv-focus-replay) sequence and filenames with the original F-Droid debug app. Keep the older AFTKA captures separate. Put the five new references and six [probe hierarchies](../tools/browse/README.md) in one directory. Name the probe files initial.xml, right.xml, left.xml, down.xml, return.xml and up.xml. Use return.xml for the first capture after Home and reopen.
+
+Run `tv replay-fire-cards DIR`. Expect `rectangles=72`. The checker compares six rectangles per card across two columns and six states. It uses the focused row in the original and the horizontal position in the probe. Down and Return must both show Live on the left and progress on the right. The other states require New on the right and progress on the left. A stale row can have identical bounds.
+
+Keep captures private. This check does not compare text content, progress percentage, rendered pixels or key events. Removing the command, card checks and tests and restoring focus.blood leaves the device apps unchanged.
 
 ## Fire TV focus replay
 
@@ -358,6 +374,16 @@ Keep a missing left codec error separate from an empty selection. Android still 
 For API 28 stereo PCM at 48 kHz, pass each raw 32-bit playback head reading, play state and elapsed time in milliseconds to `PcmHead`. A zero while playing after a positive reading starts the stall timer. An incomplete write reaches the flush boundary at 200 ms if the sink has written frames. The sink owns the flush and release.
 
 After the final drain, estimate advancement from elapsed time and stop at the number of frames written. Reset the tracker when attaching a replacement track. The original sink still reads the hardware and handles callbacks.
+
+## PCM playback position
+
+Create a [PcmPosition](../exoplayer-amzn-2.10.6/blood/pcm_position.blood) for the first API 28 linear PCM track at normal speed. Supply the sample rate, buffer size in frames and whether the platform can report latency. Pass the sampling and position clocks separately. The head readings are already in microseconds. The fallback can use a different observation.
+
+Set `latency_failed` only when the platform call throws. The tracker keeps its previous latency and disables further calls. When the same tracker attaches to a new track, use `replace_track`. This resets the measured latency and position history while preserving the polling schedule and whether the method remains available.
+
+Pass an outer `.None` for a missing timestamp observation and `.Some(.None)` when the track returned no timestamp. The selector uses a ten-sample offset window when timestamps are unavailable. It reports rejected timestamps and excessive latency to the caller. A failed read leaves the state unchanged.
+
+The player still handles head wrap, stalls, draining, written-frame limits and the final media clock. Removing the selector and its tests leaves the original player unchanged.
 
 ## Audio timestamp polling
 

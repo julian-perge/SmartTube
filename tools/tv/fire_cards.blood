@@ -1,0 +1,178 @@
+namespace tv
+
+priv const DIAGNOSTIC: str = "local.blood.browse28"
+priv const CARD_CAPTURES: Vec<str> = ["initial.xml", "right.xml", "left.xml", "down.xml", "up.xml"]
+
+@derive(Eq, Copy)
+priv struct CardRect {
+    priv left: u64,
+    priv top: u64,
+    priv right: u64,
+    priv bottom: u64,
+}
+
+priv fn card_bounds(bounds: str) -> CardRect fails { Invalid } {
+    let invalid = Invalid { reason: "invalid card bounds" }
+    let body = std.text.strip_prefix(bounds, "[") catch { _ => fail invalid }
+    let body = std.text.strip_suffix(body, "]") catch { _ => fail invalid }
+    let corners = body.split("][")
+    require(corners.len() == 2, invalid.reason)?
+    let start = corners[0].split(",")
+    let end = corners[1].split(",")
+    require(start.len() == 2 && end.len() == 2, invalid.reason)?
+    let edges: Vec<u64> = []
+    for edge in [start[0].clone(), start[1].clone(), end[0].clone(), end[1].clone()] {
+        require(!edge.starts_with("+"), invalid.reason)?
+        edges.push(std.num.parse_u64(edge) catch { _ => fail invalid })
+    }
+    let rect = CardRect { left: edges[0], top: edges[1], right: edges[2], bottom: edges[3] }
+    require(rect.left < rect.right && rect.top < rect.bottom && rect.right <= 1920 && rect.bottom <= 1080,
+        "empty or off-screen card bounds")?
+    rect
+}
+
+priv const ORIGINAL_ROLES: Vec<(str, str, u64)> = [
+    ("main_image", "android.widget.ImageView", 6), ("clip_info", "android.widget.LinearLayout", 6),
+    ("info_field", "android.widget.RelativeLayout", 0), ("title_text", "android.widget.TextView", 3), ("content_text", "android.widget.TextView", 3),
+    ("main_image_wrapper", "android.widget.RelativeLayout", 0), ("extra_text_badge", "android.widget.TextView", 2), ("clip_progress", "android.widget.ProgressBar", 2),
+]
+
+priv const DIAGNOSTIC_ROLES: Vec<(str, str, u64)> = [
+    ("main_image", "android.widget.FrameLayout", 0), ("clip_info", "android.view.View", 1),
+    ("info_field", "android.widget.LinearLayout", 0), ("title_text", "android.widget.TextView", 3), ("content_text", "android.widget.TextView", 3),
+    ("", "", 0), ("badge", "android.widget.TextView", 1), ("progress", "android.view.View", 1),
+]
+
+priv struct FireCard {
+    priv rects: Vec<CardRect>,
+    priv badge: Option<str>,
+    priv progress: bool,
+}
+
+priv fn extract_card(tree: Hierarchy, root: u64, diagnostic: bool) -> FireCard fails { Invalid } {
+    let buf = tree.scanner.buffer()
+    let nodes = tree.nodes
+    let pkg = if diagnostic { DIAGNOSTIC } else { APP }
+    let roles = if diagnostic { DIAGNOSTIC_ROLES } else { ORIGINAL_ROLES }
+    let slots = Vec.filled<Option<u64>>(roles.len() + 1, .None)
+    slots[0] = .Some(root)
+    for i in (root + 1)..nodes.len() {
+        let node = nodes[i]
+        if node.depth <= nodes[root].depth { break }
+        let id = attribute(node.token, buf, "resource-id")
+        let role = 0u64
+        for j in 0..roles.len() {
+            let (name, _, _) = roles[j]
+            if !name.is_empty() && id.ends_with(":id/$name") {
+                role = j + 1
+                break
+            }
+        }
+        if role == 0 {
+            require(!diagnostic, "unexpected diagnostic card child")?
+            continue
+        }
+        let (name, class_name, parent) = roles[role - 1]
+        require(slots[role].is_none(), "duplicate $name")?
+        let .Some(owner) = slots[parent] else { fail Invalid { reason: "misplaced $name" } }
+        require(node.parent == nodes[owner].token.start &&
+            id == "$pkg:id/$name" && attribute(node.token, buf, "package") == pkg &&
+            attribute(node.token, buf, "class") == class_name, "wrong $name parent, package or class")?
+        slots[role] = .Some(i)
+    }
+    let rects: Vec<CardRect> = []
+    for i in 0..6 {
+        let .Some(node) = slots[i] else { fail Invalid { reason: "missing card rectangle ${i}" } }
+        rects.push(card_bounds(attribute(nodes[node].token, buf, "bounds"))?)
+    }
+    let badge: Option<str> = if slots[7] is .Some(node) { .Some(attribute(nodes[node].token, buf, "text")) } else { .None }
+    FireCard { rects, badge, progress: slots[8].is_some() }
+}
+
+priv fn original_cards(raw: str, move target: FocusTarget) -> Vec<FireCard> fails { Invalid } {
+    let tree = scan_hierarchy(raw, .Some(move target), true)?
+    let buf = tree.scanner.buffer()
+    let columns: Vec<Option<u64>> = [.None, .None]
+    for i in 0..tree.nodes.len() {
+        let node = tree.nodes[i]
+        if node.parent != tree.focused_row { continue }
+        let index = attribute(node.token, buf, "index")
+        if index != "0" && index != "1" { continue }
+        let slot = if index == "0" { 0u64 } else { 1u64 }
+        require(columns[slot].is_none() && attribute(node.token, buf, "package") == APP &&
+            attribute(node.token, buf, "class") == "android.widget.FrameLayout" &&
+            attribute(node.token, buf, "focusable") == "true", "invalid original card $index")?
+        columns[slot] = .Some(i)
+    }
+    let cards: Vec<FireCard> = []
+    for entry in columns {
+        let .Some(root) = entry else { fail Invalid { reason: "missing original card column" } }
+        cards.push(extract_card(tree, root, false)?)
+    }
+    require(cards[0].rects[0].left < cards[1].rects[0].left, "original columns out of order")?
+    cards
+}
+
+priv fn diagnostic_cards(raw: str, lower: bool) -> Vec<FireCard> fails { Invalid } {
+    let tree = scan_hierarchy(raw, .None, true)?
+    let buf = tree.scanner.buffer()
+    let roots: Vec<u64> = []
+    for i in 0..tree.nodes.len() {
+        let node = tree.nodes[i].token
+        if attribute(node, buf, "resource-id") != "$DIAGNOSTIC:id/card" { continue }
+        require(roots.len() < 2 && attribute(node, buf, "package") == DIAGNOSTIC &&
+            attribute(node, buf, "class") == "android.widget.LinearLayout", "invalid diagnostic card root")?
+        roots.push(i)
+    }
+    require(roots.len() == 2 && tree.nodes[roots[0]].parent == tree.nodes[roots[1]].parent,
+        "expected two sibling diagnostic cards")?
+    let parent_start = tree.nodes[roots[0]].parent
+    let .Some(parent) = tree.nodes.view_of().find { node => node.token.start == parent_start } else {
+        fail Invalid { reason: "missing diagnostic card parent" }
+    }
+    require(attribute(parent.token, buf, "package") == DIAGNOSTIC, "wrong diagnostic card parent package")?
+    require(attribute(parent.token, buf, "class") == "android.widget.FrameLayout", "wrong diagnostic card parent class")?
+    require(attribute(parent.token, buf, "resource-id").is_empty(), "wrong diagnostic card parent resource ID")?
+    require(attribute(parent.token, buf, "bounds") == "[0,0][1920,1080]", "wrong diagnostic card parent bounds")?
+    let cards: Vec<FireCard> = [extract_card(tree, roots[0], true)?, extract_card(tree, roots[1], true)?]
+    cards.sort_by_key { card => card.rects[0].left }
+    require(cards[0].rects[0].left < cards[1].rects[0].left, "equal diagnostic left edges")?
+    let badge_column = if lower { 0u64 } else { 1u64 }
+    let label = if lower { "Live" } else { "New" }
+    require((cards[badge_column].badge ?? "") == label && !cards[badge_column].progress &&
+        cards[1 - badge_column].badge.is_none() && cards[1 - badge_column].progress, "wrong diagnostic badge or progress state")?
+    cards
+}
+
+priv fn compare_cards(reference: Vec<FireCard>, diagnostic: Vec<FireCard>) -> u64 fails { Invalid } {
+    let compared: u64 = 0
+    for column in 0..2 {
+        for role in 0..6 {
+            let name = if role == 0 { "card" } else { DIAGNOSTIC_ROLES[role - 1].0 }
+            require(reference[column].rects[role] == diagnostic[column].rects[role], "column $column $name bounds differ")?
+            compared += 1
+        }
+    }
+    compared
+}
+
+priv fn replay_fire_cards(dir: str) -> str needs { std.sys.Fs } fails { Invalid } {
+    let compared: u64 = 0
+    for step in 0..FIRE_STEPS.len() {
+        let (name, row, column, bounds) = FIRE_STEPS[step]
+        let target = FocusTarget { index: column.clone(), bounds: bounds.clone(), row: .Some(row.clone()) }
+        let reference = original_cards(capture_body(read_saved(dir, name)?), move target) catch {
+            Invalid { reason } => fail Invalid { reason: "$name: $reason" },
+        }
+        let captures: Vec<str> = [CARD_CAPTURES[step].clone()]
+        if row == "1" { captures.push("return.xml") }
+        for file in captures {
+            let count = try {
+                let diagnostic = diagnostic_cards(capture_body(read_saved(dir, file)?), row == "1")?
+                compare_cards(reference, diagnostic)?
+            } catch { Invalid { reason } => fail Invalid { reason: "$file: $reason" } }
+            compared += count
+        }
+    }
+    "rectangles=$compared"
+}
