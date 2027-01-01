@@ -71,6 +71,10 @@ Each row describes a milestone. Split it into changes that one independent verif
 
 Use the existing number-key seek case first. With number-key seeking enabled on a 100-second clip, the player consumes key 3 and requests 30,000 ms. Verify the request and the resulting playback on a TV. Include disabled seeking and unknown duration.
 
+## Fire TV timed video
+
+Build the [API 28 player](../tools/player/fire/) in a temporary workspace with the shared number-key code. The player submits each visible frame against a monotonic clock. Test 3 while playing and paused, disable it and repeat, then check Home and the end of the stream. Compare requested release times with display records separately. Keep the original app and the ARM64 diagnostic for comparison.
+
 ## First implementation changes
 
 1. Use the [Blood verifier](../tools/reference/) to [check all 24 APKs](#check-all-24-apks). Removing the matrix step and switching back to the four-file command preserves the original F-Droid check. The [existing push build](../.github/workflows/CI.yml) stays separate.
