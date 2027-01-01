@@ -26,6 +26,7 @@ Combined audio and video remain open. One run reached the full audio playback he
 | [Fire TV timed video](plan.md#fire-tv-timed-video) | The separate ARMv7 diagnostic tests timed release, seeking and Home on a generated silent AVC clip. The full player still requires audio, adaptive streams and integration tests. |
 | [Video card overlays](plan.md#video-card-overlays) | Native Blood and scalar Wasm matched 35,328 Java cases with simulated widgets. Thumbnail loading, preview playback and drawing remain with Android. |
 | [Browse card bounds](plan.md#browse-card-bounds) | The offline model matches six rectangles in each of two columns with and without focus. It requires the measured text and clip heights. |
+| [Fire TV Browse probe](plan.md#fire-tv-browse-probe) | The [probe](../tools/browse/README.md) exercises two rows with Android text measurement and Blood navigation. It uses synthetic content and solid images. |
 | [Settled Browse pairs](plan.md#settled-browse-pairs) | The offline model follows Right, Left, Down and Up. Stale bindings on either card fail before a frame reaches the caller. |
 | [Browse focus movement](plan.md#browse-focus-movement) | The offline model follows the four recorded D-pad moves. It checks row and card identity and defers transitions that depend on layout. |
 | [Fire TV metrics](plan.md#fire-tv-metrics) | Offline replay read three API 28 samples and rejected memory and graphics files from different processes. The samples use different observation times and establish no performance limit. |

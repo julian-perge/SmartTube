@@ -94,6 +94,12 @@ Compare the first two fully visible cards in the settled left-to-right Browse ro
 
 `GridFragmentHelper` distributes the spare row width across the cards. `BaseCardView` pivots the focus zoom about the main image. Use the compiled Leanback small zoom fraction when rounding each edge. Substituting a literal 1.10 moves the title top by one pixel. Check the image, clip strip, information field and both text rectangles in the focused and unfocused states. Leave text measurement, artwork, transitions and other layouts with the original renderer.
 
+## Fire TV Browse probe
+
+Build the [standalone probe](../tools/browse/README.md) on a clean stage. The Blood controller binds two synthetic cards at a time. A NativeActivity uses Android views on the main thread to measure and display them. It forwards D-pad events to Blood and saves the selected row and card together.
+
+Compare the two columns by horizontal position. Zoom can reverse their order in the hierarchy. Check the card and its five named regions against the focused row in each original capture. A matching rectangle alone cannot distinguish the two rows. Check the token, visible labels and progress after Down and again after Home. The original app still supplies artwork, scrolling and service data. Removing tools/browse leaves the app unchanged.
+
 ## Settled Browse pairs
 
 Call [settled_browse_pair](../common/blood/browse_pair.blood) with ordered focus rows, matching card data, overlay resources and the current selection. Pass `.None` to bind the current pair. With a direction, the function checks the current pair before moving and validates both destination cards before returning their bounds and overlay commands.
