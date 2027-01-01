@@ -1,0 +1,102 @@
+namespace sidx
+
+priv const DASH_MIN_LIVE_DEFAULT_US: i64 = 5_000_000
+
+pub struct DashTimingInput {
+    pub manifest_dynamic: bool
+    pub manifest_duration_ms: Option<i64>
+    pub min_update_period_ms: Option<i64>
+    pub availability_start_ms: i64
+    pub first_period_start_ms: i64
+    pub last_period_start_ms: i64
+    pub first_available_start_us: i64
+    pub last_available_end_us: i64
+    pub last_index_explicit: bool
+    pub now_unix_us: i64
+    pub time_shift_buffer_depth_ms: Option<i64>
+    pub suggested_delay_ms: Option<i64>
+    pub live_delay_ms: i64
+    pub override_suggested_delay: bool
+}
+
+@derive(Copy)
+pub struct DashRawWindow {
+    pub presentation_start_ms: i64
+    pub window_start_ms: i64
+    pub offset_in_first_period_us: i64
+    pub duration_us: i64
+    pub raw_default_us: i64
+    pub manifest_dynamic: bool
+    pub reported_dynamic: bool
+}
+
+@derive(Copy)
+pub enum DashTimingError {
+    ArithmeticOverflow,
+}
+
+priv fn dash_timing_special_time(value: i64) -> bool {
+    value == std.i64.MIN || value == std.i64.MIN + 1
+}
+
+priv fn dash_timing_ms_to_us(value: i64) -> i64 fails { std.Overflow } {
+    if dash_timing_special_time(value) { value } else { value.checked_mul(1000)? }
+}
+
+pub fn dash_raw_window(
+    input: DashTimingInput, prior_period_durations_us: [i64],
+) -> DashRawWindow fails { DashTimingError } {
+    try {
+        let start_us = input.first_available_start_us
+        let end_us = input.last_available_end_us
+        if input.manifest_dynamic && !input.last_index_explicit {
+            let elapsed_us = input.now_unix_us.checked_sub(dash_timing_ms_to_us(input.availability_start_ms)?)?
+            let live_end_us = elapsed_us.checked_sub(dash_timing_ms_to_us(input.last_period_start_ms)?)?
+            end_us = std.num.min(live_end_us, end_us)
+            if input.time_shift_buffer_depth_ms is .Some(depth_ms) {
+                let offset_us = end_us.checked_sub(dash_timing_ms_to_us(depth_ms)?)?
+                let period_index = prior_period_durations_us.len
+                while offset_us < 0 && period_index > 0 {
+                    period_index -= 1
+                    offset_us = offset_us.checked_add(prior_period_durations_us[period_index])?
+                }
+                start_us = if period_index == 0 {
+                    std.num.max(start_us, offset_us)
+                } else {
+                    prior_period_durations_us[0]
+                }
+            }
+        }
+
+        let duration_us = end_us.checked_sub(start_us)?
+        for duration in prior_period_durations_us {
+            duration_us = duration_us.checked_add(duration)?
+        }
+        let raw_default_us: i64 = 0
+        if input.manifest_dynamic {
+            let delay_ms = input.live_delay_ms
+            if !input.override_suggested_delay {
+                delay_ms = input.suggested_delay_ms ?? delay_ms
+            }
+            raw_default_us = duration_us.checked_sub(dash_timing_ms_to_us(delay_ms)?)?
+            if raw_default_us < DASH_MIN_LIVE_DEFAULT_US {
+                raw_default_us = std.num.min(DASH_MIN_LIVE_DEFAULT_US, duration_us / 2)
+            }
+        }
+
+        let offset_ms = if dash_timing_special_time(start_us) { start_us } else { start_us / 1000 }
+        let period_start_ms = input.availability_start_ms.checked_add(input.first_period_start_ms)?
+        DashRawWindow {
+            presentation_start_ms: input.availability_start_ms,
+            window_start_ms: period_start_ms.checked_add(offset_ms)?,
+            offset_in_first_period_us: start_us,
+            duration_us,
+            raw_default_us,
+            manifest_dynamic: input.manifest_dynamic,
+            reported_dynamic: input.manifest_dynamic
+                && input.min_update_period_ms.is_some() && input.manifest_duration_ms.is_none(),
+        }
+    } catch {
+        std.Overflow { .. } => fail .ArithmeticOverflow
+    }
+}
