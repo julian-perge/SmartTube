@@ -1,0 +1,141 @@
+namespace search
+
+priv fn sections_from(entries: str) -> Option<Vec<SearchSection>> fails { std.json.Bad } {
+    search_sections(std.json.Value.parse("""
+    {"contents":{"sectionListRenderer":{"contents":$entries}}}
+    """)?)
+}
+
+test "search sections distinguish absent contents from an empty list" {
+    for response in ["null", "{}", "{\"contents\":null}", "{\"contents\":{}}",
+        "{\"contents\":{\"sectionListRenderer\":null}}",
+        "{\"contents\":{\"sectionListRenderer\":{}}}"] {
+        assert search_sections(std.json.Value.parse(response)?).is_none()
+    }
+    assert sections_from("null")?.is_none()
+    let .Some(sections) = sections_from("[]")? else { assert false; return }
+    assert sections.is_empty()
+}
+
+test "search sections keep empty positions and preserve shelf order and duplicates" {
+    let direct = """
+    {"shelfRenderer":{"title":{"simpleText":""},"headerRenderer":{"shelfHeaderRenderer":{"title":{"simpleText":"unused"}}}}}
+    """
+    let avatar = """
+    "avatarLockup":{"avatarLockupRenderer":{"title":{"content":"avatar"}}}
+    """
+    let .Some(sections) = sections_from("""
+    [null,{"itemSectionRenderer":{}},{"shelfRenderer":null},{},
+     $direct,
+     {"shelfRenderer":{"title":{},"headerRenderer":{"shelfHeaderRenderer":{"title":{"simpleText":"header"},$avatar}}}},
+     {"shelfRenderer":{"headerRenderer":{"shelfHeaderRenderer":{$avatar}}}},
+     $direct]
+    """)? else { assert false; return }
+    assert sections.len() == 8
+    for i in 0..4 {
+        assert sections[i].title.is_none()
+        assert sections[i].wrappers.is_none()
+        assert sections[i].continuation.is_none()
+    }
+    assert sections[4].title == .Some("")
+    assert sections[5].title == .Some("header")
+    assert sections[6].title == .Some("avatar")
+    assert sections[7].title == .Some("")
+}
+
+test "search sections preserve raw wrapper positions and independent types and titles" {
+    let .Some(sections) = sections_from("""
+    [null,{"shelfRenderer":{"content":{"horizontalListRenderer":{"items":[
+        {"videoRenderer":{"title":{"simpleText":"V"}}},
+        null,
+        {"unsupportedRenderer":{}},
+        {"lockupViewModel":{"metadata":{"lockupMetadataViewModel":{"title":{"content":"watched"}}},
+         "contentImage":{"thumbnailViewModel":{"overlays":[{"thumbnailBottomOverlayViewModel":{
+             "progressBar":{"thumbnailOverlayProgressBarViewModel":{"startPercent":100}}
+         }}]}}}},
+        {"gridChannelRenderer":{},"videoRenderer":{"title":{"simpleText":"B"}}},
+        {"videoRenderer":{"title":{"simpleText":"V"}}}
+    ],"continuations":[{"nextContinuationData":{"continuation":"later"}}]}}}}]
+    """)? else { assert false; return }
+    assert sections.len() == 2
+    assert sections[0].wrappers.is_none()
+    assert sections[0].continuation.is_none()
+    assert sections[1].continuation == .Some("later")
+    let .Some(wrappers) = sections[1].wrappers else { assert false; return }
+    assert wrappers.len() == 6
+    assert wrappers[1].is_none()
+    let expected: Vec<(u64, ItemType, Option<str>)> = [
+        (0, ItemType.Video, .Some("V")),
+        (2, ItemType.Undefined, .None),
+        (3, ItemType.Undefined, .Some("watched")),
+        (4, ItemType.Channel, .Some("B")),
+        (5, ItemType.Video, .Some("V"))
+    ]
+    for (i, kind, title) in expected {
+        let .Some(wrapper) = wrappers[i] else { assert false; return }
+        assert wrapper.kind == kind
+        assert wrapper.title == title
+    }
+}
+
+test "search sections choose horizontal then expanded then grid items" {
+    let grid = """
+    "gridRenderer":{"items":[{}],"continuations":[{"nextContinuationData":{"continuation":"ignored"}}]}
+    """
+    let expanded = """
+    "expandedShelfContentsRenderer":{"items":[null,null]}
+    """
+    let .Some(sections) = sections_from("""
+    [{"shelfRenderer":{}},
+     {"shelfRenderer":{"content":{}}},
+     {"shelfRenderer":{"content":{"horizontalListRenderer":{"items":[]},$expanded,$grid}}},
+     {"shelfRenderer":{"content":{"horizontalListRenderer":{"items":null},$expanded,$grid}}},
+     {"shelfRenderer":{"content":{"expandedShelfContentsRenderer":{"items":[]},$grid}}},
+     {"shelfRenderer":{"content":{"expandedShelfContentsRenderer":{},"gridRenderer":{"items":null}}}},
+     {"shelfRenderer":{"content":{$grid}}},
+     {"shelfRenderer":{"content":{"gridRenderer":{"items":[]}}}}]
+    """)? else { assert false; return }
+    assert sections.len() == 8
+    let counts: Vec<(u64, u64)> = [(2, 0), (3, 2), (4, 0), (6, 1), (7, 0)]
+    for (i, count) in counts {
+        let .Some(wrappers) = sections[i].wrappers else { assert false; return }
+        assert wrappers.len() == count
+    }
+    for i in [0u64, 1, 5] {
+        assert sections[i].wrappers.is_none()
+    }
+    for i in 0..sections.len() {
+        assert sections[i].continuation.is_none()
+    }
+}
+
+test "search sections choose the first horizontal token using next radio reload order" {
+    let next = """
+    "nextContinuationData":{"continuation":"next"}
+    """
+    let radio = """
+    "nextRadioContinuationData":{"continuation":"radio"}
+    """
+    let reload = """
+    "reloadContinuationData":{"continuation":"reload"}
+    """
+    let cases: Vec<(str, Option<str>)> = [
+        ("null", .None),
+        ("[]", .None),
+        ("[null,{}, {\"timedContinuationData\":{\"continuation\":\"ignored\"}}]", .None),
+        ("[{$reload,$radio,$next}]", .Some("next")),
+        ("[{\"nextContinuationData\":{\"continuation\":null},$reload,$radio}]", .Some("radio")),
+        ("[null,{},{$reload},{$next}]", .Some("reload")),
+        ("[{\"nextContinuationData\":{\"continuation\":\"\"},$radio},{$next}]", .Some("")),
+        ("[{\"nextContinuationData\":{\"continuation\":false}}]", .Some("false")),
+        ("[{\"nextContinuationData\":{\"continuation\":1e+02}}]", .Some("1e+02"))
+    ]
+    for (entries, expected) in cases {
+        let .Some(sections) = sections_from("""
+        [{"shelfRenderer":{"content":{"horizontalListRenderer":{"continuations":$entries}}}}]
+        """)? else { assert false; return }
+        assert sections.len() == 1
+        assert sections[0].continuation == expected
+        assert sections[0].wrappers.is_none()
+    }
+}
