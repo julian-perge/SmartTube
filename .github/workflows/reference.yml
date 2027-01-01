@@ -16,11 +16,11 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - name: Install Blood 0.0.28
+      - name: Install Blood 0.0.29
         working-directory: ${{ runner.temp }}
         run: |
-          curl --fail --location --retry 3 --output blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz
-          echo "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  blood.tar.gz" | sha256sum --check
+          curl --fail --location --retry 3 --output blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.29/blood-0.0.29-linux-x86_64.tar.gz
+          echo "9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083  blood.tar.gz" | sha256sum --check
           mkdir toolchain
           tar -xzf blood.tar.gz -C toolchain
           echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
@@ -80,8 +80,10 @@ jobs:
           cp -R common/blood "$stage/common/"
           cp -R tools/player/app tools/player/workspace.blood tools/player/package.lock tools/player/AndroidManifest.xml "$stage/"
           cd "$stage"
-          git clone --depth 1 --branch v0.0.28 --no-checkout https://github.com/anomalyco/blood.git blood-src
-          test "$(git -C blood-src rev-parse HEAD)" = c3b7430d145ebedb7248e0b92a86780d14c8c211
+          git clone --depth 1 --branch v0.0.29 --no-checkout https://github.com/anomalyco/blood.git blood-src
+          test "$(git -C blood-src rev-parse HEAD)" = e81cbcb1b714fe58b5f7105029795fb684385674
+          git -C blood-src show HEAD:tools/install/install.sh | sha256sum | grep -Fx 'aa370ee4ec5204e7c76273840e27af55ca55a72f8171f29de323aae0ad6a2a6e  -'
+          git -C blood-src show HEAD:tools/install/install.ps1 | sha256sum | grep -Fx '65312de2da87419dd4a60c38e50d41441c3e292e21a97235ced05e5b0eee9c50  -'
           git -C blood-src archive HEAD pkg/ui/android/host pkg/ui/android/AndroidApp.h pkg/ui/ui_host_abi.h \
             pkg/ui/ui_host_abi_gen.h pkg/ui/ui_clips.h pkg/ui/ui_icons.h pkg/ui/ui_ime.h pkg/ui/mac/ui_types.h \
             | tar -xf - --strip-components 2 -C app
