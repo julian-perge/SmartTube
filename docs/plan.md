@@ -100,6 +100,12 @@ Use [move_browse_focus](../common/blood/browse_focus.blood) for ordered, loaded 
 
 Left and Right move one card within a row. Up and Down from the first card require confirmation that the destination row takes focus at its first card. Let the original UI handle edges, unloaded rows, other vertical moves and header transitions.
 
+## Fire TV metrics
+
+Run `tv replay-fire-metrics DIR` with separate API 28 captures named `launch.log`, `mem.log` and `gfx.log`. Use the complete output from `am start -W` for the F-Droid Splash activity and `dumpsys meminfo` and `dumpsys gfxinfo` for the F-Droid package. The final activity must be Browse. Keep each run in its own directory.
+
+Read the launch times separately. The API 28 launch record omits the process ID and launch state. Match the memory and graphics process IDs and check both memory totals against the summary. Compare runs only when the inputs and sampling schedule match.
+
 ## Fire TV focus replay
 
 Start on the first card of the first row in the original F-Droid debug app on AFTKA, API 28, at 1920 by 1080 and 320 dpi. Save the initial UI hierarchy and one after each of Right, Left, Down and Up. Keep the captures private.
