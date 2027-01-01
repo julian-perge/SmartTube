@@ -1,0 +1,105 @@
+namespace sidx
+
+priv fn fixture_aac_format() -> AftkaAacFormat {
+    AftkaAacFormat { audio_object_type: 2, sample_rate_hz: 48000, channels: 2 }
+}
+
+test "AFTKA AAC fixture maps all 4688 packets and trims the 30 second seek" {
+    let format = fixture_aac_format()
+    let next_frame: u64 = 1440000
+    let submitted: u64 = 0
+    for index in 0..4688 {
+        let pts_us = ((index + 1) * 1024 * 1000000 / 48000).to_i64()
+        let .Ok(slice) = aftka_aac_slice(format, pts_us, 1024, index, 1440000, 4800000)
+            else { assert false; return }
+        assert slice.first_frame == (index * 1024).to_i64()
+        if index < 1406 {
+            assert slice.window == .NoOverlap
+        } else {
+            let .Submit { offset_frames, frame_count } = slice.window
+                else { assert false; return }
+            assert slice.first_frame.to_u64() + offset_frames == next_frame
+            next_frame += frame_count
+            submitted += frame_count
+        }
+        match index {
+            0 => { assert pts_us == 21333 }
+            1405 => { assert pts_us == 29994666 }
+            1406 => {
+                assert pts_us == 30016000
+                assert slice.window == .Submit { offset_frames: 256, frame_count: 768 }
+            }
+            4687 => {
+                assert pts_us == 100010666
+                assert slice.first_frame == 4799488
+                assert slice.window == .Submit { offset_frames: 0, frame_count: 512 }
+            }
+            _ => {}
+        }
+    }
+    assert next_frame == 4800000
+    assert submitted == 3360000
+    assert 4688 * 1024 - next_frame == 512
+}
+
+test "AFTKA AAC 720384 frame slice ends partway through packet 2110" {
+    let format = fixture_aac_format()
+    let end = 1440000 + 720384
+    let submitted: u64 = 0
+    for index in 1406..2111 {
+        let pts_us = ((index + 1) * 1024 * 1000000 / 48000).to_i64()
+        let .Ok(slice) = aftka_aac_slice(format, pts_us, 1024, index, 1440000, end)
+            else { assert false; return }
+        if index == 2109 {
+            assert slice.first_frame == 2159616
+            assert slice.window == .Submit { offset_frames: 0, frame_count: 768 }
+        }
+        if index == 2110 { assert slice.window == .NoOverlap }
+        if slice.window is .Submit { frame_count, .. } { submitted += frame_count }
+    }
+    assert submitted == 720384
+}
+
+test "AFTKA AAC PTS accuracy uses the exact sample clock" {
+    let format = fixture_aac_format()
+    for pts in [21333i64, 21334] {
+        assert aftka_aac_slice(format, pts, 1024, 0, 0, 4800000).is_ok()
+    }
+    for pts in [30015999i64, 30016000, 30016001] {
+        assert aftka_aac_slice(format, pts, 1024, 1406, 0, 4800000).is_ok()
+    }
+    for pts in [-1i64, 0, 21332, 21335, 21354] {
+        assert aftka_aac_slice(format, pts, 1024, 0, 0, 4800000).err() == .Some(.InvalidPts)
+    }
+    for pts in [30015998i64, 30016002] {
+        assert aftka_aac_slice(format, pts, 1024, 1406, 0, 4800000).err() == .Some(.InvalidPts)
+    }
+}
+
+test "AFTKA AAC rejects gaps duplicates and overflowing packet bounds even outside the slice" {
+    let format = fixture_aac_format()
+    assert aftka_aac_slice(format, 30016000, 1024, 1405, 0, 0).err() == .Some(.Gap)
+    assert aftka_aac_slice(format, 30016000, 1024, 1407, 0, 0).err() ==
+        .Some(.DuplicateOrReordered)
+    assert aftka_aac_slice(format, 29994666, 1024, 1407, 0, 0).err() ==
+        .Some(.DuplicateOrReordered)
+    for index in [(std.i64.MAX / 1024).to_u64(), std.u64.MAX] {
+        assert aftka_aac_slice(format, 21333, 1024, index, 0, 0).err() == .Some(.Overflow)
+    }
+    assert aftka_aac_slice(format, std.i64.MAX, 1024, 0, 0, 0).err() == .Some(.InvalidPts)
+}
+
+test "AFTKA AAC rejects formats outside the fixture" {
+    for format in [
+        AftkaAacFormat { audio_object_type: 5, sample_rate_hz: 48000, channels: 2 },
+        AftkaAacFormat { audio_object_type: 2, sample_rate_hz: 44100, channels: 2 },
+        AftkaAacFormat { audio_object_type: 2, sample_rate_hz: 48000, channels: 1 },
+    ] {
+        assert aftka_aac_slice(format, 21333, 1024, 0, 0, 4800000).err() ==
+            .Some(.UnsupportedFormat)
+    }
+    for frames in [0u64, 512, 960, 2048, std.u64.MAX] {
+        assert aftka_aac_slice(fixture_aac_format(), 21333, frames, 0, 0, 4800000).err() ==
+            .Some(.UnsupportedFormat)
+    }
+}

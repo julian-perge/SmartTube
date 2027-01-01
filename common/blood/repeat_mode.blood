@@ -1,0 +1,51 @@
+namespace number_seek
+
+pub const PLAYBACK_MODE_PAUSE: i32 = 0
+pub const PLAYBACK_MODE_CLOSE: i32 = 1
+pub const PLAYBACK_MODE_ALL: i32 = 2
+pub const PLAYBACK_MODE_ONE: i32 = 3
+pub const PLAYBACK_MODE_SHUFFLE: i32 = 4
+pub const PLAYBACK_MODE_LIST: i32 = 5
+pub const PLAYBACK_MODE_REVERSE_LIST: i32 = 6
+
+@derive(Copy)
+pub struct RepeatModeChange {
+    pub saved_mode: i32
+    pub button_state: i32
+}
+
+@derive(Copy)
+pub struct RepeatVideo {
+    pub finish_on_ended: bool
+    pub belongs_to_shorts_group: bool
+}
+
+pub fn next_repeat_mode(button_state: i32) -> i32 {
+    match button_state {
+        PLAYBACK_MODE_ALL => PLAYBACK_MODE_ONE,
+        PLAYBACK_MODE_ONE => PLAYBACK_MODE_SHUFFLE,
+        PLAYBACK_MODE_SHUFFLE => PLAYBACK_MODE_LIST,
+        PLAYBACK_MODE_LIST => PLAYBACK_MODE_REVERSE_LIST,
+        PLAYBACK_MODE_REVERSE_LIST => PLAYBACK_MODE_PAUSE,
+        PLAYBACK_MODE_PAUSE => PLAYBACK_MODE_CLOSE,
+        _ => PLAYBACK_MODE_ALL
+    }
+}
+
+pub fn apply_repeat_mode(has_player: bool, button_state: i32) -> Option<RepeatModeChange> {
+    if !has_player { return .None }
+    let next = next_repeat_mode(button_state)
+    .Some(RepeatModeChange { saved_mode: next, button_state: next })
+}
+
+pub fn repeat_button_on_video_loaded(has_player: bool, saved_mode: i32, video: RepeatVideo) -> Option<i32> {
+    if !has_player { return .None }
+    .Some(if video.finish_on_ended { PLAYBACK_MODE_CLOSE } else { saved_mode })
+}
+
+pub fn runtime_playback_mode(saved_mode: i32, video: Option<RepeatVideo>, loop_shorts: bool) -> i32 {
+    let .Some(current) = video else { return saved_mode }
+    if current.finish_on_ended { return PLAYBACK_MODE_CLOSE }
+    if current.belongs_to_shorts_group && loop_shorts { return PLAYBACK_MODE_ONE }
+    saved_mode
+}

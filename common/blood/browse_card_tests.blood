@@ -1,0 +1,71 @@
+namespace number_seek
+
+priv fn fire_metrics() -> BrowseCardMetrics {
+    BrowseCardMetrics {
+        width_px: 1920, height_px: 1080, dpi: 320,
+        title_height: 92, content_height: 72, clip_height: 41,
+    }
+}
+
+priv fn bounds(left: i32, top: i32, right: i32, bottom: i32) -> BrowseRect {
+    BrowseRect { left: left, top: top, right: right, bottom: bottom }
+}
+
+test "Browse settled focused cards match both Fire TV columns" {
+    for (column, x) in [(0i32, 92i32), (1, 523)] {
+        let .Some(c) = aftka_browse_card(fire_metrics(), column, true) else { assert false; return }
+        assert c.card == bounds(x, 281, x + 441, 742)
+        assert c.main_image == bounds(x, 281, x + 441, 524)
+        assert c.clip_info == bounds(x, 479, x + 441, 524)
+        assert c.info_field == bounds(x, 524, x + 441, 742)
+        assert c.title_text == bounds(x + 24, 539, x + 417, 641)
+        assert c.content_text == bounds(x + 24, 645, x + 417, 724)
+    }
+}
+
+test "Browse unfocused cards match the original hierarchy" {
+    let .Some(c) = aftka_browse_card(fire_metrics(), 1, false) else { assert false; return }
+    assert c.card == bounds(543, 292, 944, 711)
+    assert c.main_image == bounds(543, 292, 944, 513)
+    assert c.clip_info == bounds(543, 472, 944, 513)
+    assert c.info_field == bounds(543, 513, 944, 711)
+    assert c.title_text == bounds(565, 527, 922, 619)
+    assert c.content_text == bounds(565, 623, 922, 695)
+    let .Some(first) = aftka_browse_card(fire_metrics(), 0, false) else { assert false; return }
+    assert first.card == bounds(112, 292, 513, 711)
+    assert first.main_image == bounds(112, 292, 513, 513)
+    assert first.clip_info == bounds(112, 472, 513, 513)
+    assert first.info_field == bounds(112, 513, 513, 711)
+    assert first.title_text == bounds(134, 527, 491, 619)
+    assert first.content_text == bounds(134, 623, 491, 695)
+}
+
+test "Browse rejects unsupported metrics and columns before arithmetic" {
+    let m = fire_metrics()
+    for col in [-1i32, 2, std.i32.MIN, std.i32.MAX] {
+        assert aftka_browse_card(m, col, true).is_none()
+    }
+    for bad in [0i32, -1, 40, 240, 720, 1280, std.i32.MIN, std.i32.MAX] {
+        let a = m
+        a.width_px = bad
+        assert aftka_browse_card(a, 0, false).is_none()
+        a = m
+        a.height_px = bad
+        assert aftka_browse_card(a, 0, false).is_none()
+        a = m
+        a.dpi = bad
+        assert aftka_browse_card(a, 0, false).is_none()
+        a = m
+        a.title_height = bad
+        assert aftka_browse_card(a, 0, false).is_none()
+        a = m
+        a.content_height = bad
+        assert aftka_browse_card(a, 0, false).is_none()
+        a = m
+        a.clip_height = bad
+        assert aftka_browse_card(a, 0, false).is_none()
+    }
+    m.title_height = 90
+    m.content_height = 74
+    assert aftka_browse_card(m, 0, true).is_none()
+}

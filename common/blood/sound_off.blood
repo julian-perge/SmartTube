@@ -1,0 +1,66 @@
+namespace number_seek
+
+priv const SOUND_OFF_BUTTON_OFF: i32 = 0
+priv const SOUND_OFF_BUTTON_ON: i32 = 1
+
+@derive(Copy)
+pub struct MissingSoundOffReceiver {}
+
+pub trait SoundOffHost {
+    fn get_player(mut host: Self) -> Option<u64>;
+    fn get_player_data(mut host: Self) -> Option<u64>;
+    fn get_audio_format(mut host: Self, player: u64) -> Option<u64>;
+    fn cache_audio_format(mut host: Self, format: Option<u64>);
+    fn cached_audio_format(host: Self) -> Option<u64>;
+    fn set_player_format(mut host: Self, player: u64, format: Option<u64>);
+    fn set_saved_format(mut host: Self, data: u64, format: Option<u64>);
+    fn is_default_audio_format(mut host: Self, format: u64) -> bool;
+    fn get_player_volume(mut host: Self, data: u64) -> f32;
+    fn set_sound_off_button(mut host: Self, player: u64, state: i32);
+}
+
+priv fn sound_off_receiver(receiver: Option<u64>) -> u64 fails { MissingSoundOffReceiver } {
+    let .Some(id) = receiver else { fail MissingSoundOffReceiver {} }
+    id
+}
+
+priv fn sound_off_button(muted: bool) -> i32 {
+    if muted { SOUND_OFF_BUTTON_ON } else { SOUND_OFF_BUTTON_OFF }
+}
+
+pub fn apply_sound_off<H: SoundOffHost>(mut host: H, button_state: i32, no_audio: u64)
+    fails { MissingSoundOffReceiver } {
+    if host.get_player().is_none() { return }
+    let mute = button_state == SOUND_OFF_BUTTON_OFF
+    if mute {
+        let player = sound_off_receiver(host.get_player())?
+        let current = host.get_audio_format(player)
+        host.cache_audio_format(current)
+    }
+
+    let player = host.get_player()
+    let format: Option<u64> = if mute { .Some(no_audio) } else { host.cached_audio_format() }
+    host.set_player_format(sound_off_receiver(player)?, format)
+
+    let data = host.get_player_data()
+    let saved: Option<u64> = if mute { .Some(no_audio) } else { host.cached_audio_format() }
+    host.set_saved_format(sound_off_receiver(data)?, saved)
+
+    let player = sound_off_receiver(host.get_player())?
+    host.set_sound_off_button(player, sound_off_button(mute))
+}
+
+pub fn apply_sound_off_button_state<H: SoundOffHost>(mut host: H) fails { MissingSoundOffReceiver } {
+    if host.get_player().is_none() { return }
+    let player = sound_off_receiver(host.get_player())?
+    if host.get_audio_format(player).is_none() { return }
+
+    let button_player = host.get_player()
+    let player = sound_off_receiver(host.get_player())?
+    let format = sound_off_receiver(host.get_audio_format(player))?
+    let muted = host.is_default_audio_format(format) || {
+        let data = sound_off_receiver(host.get_player_data())?
+        host.get_player_volume(data) == 0.0
+    }
+    host.set_sound_off_button(sound_off_receiver(button_player)?, sound_off_button(muted))
+}

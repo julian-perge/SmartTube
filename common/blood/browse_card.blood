@@ -1,0 +1,87 @@
+namespace number_seek
+
+@derive(Copy)
+pub struct BrowseCardMetrics {
+    pub width_px: i32
+    pub height_px: i32
+    pub dpi: i32
+    pub title_height: i32
+    pub content_height: i32
+    pub clip_height: i32
+}
+
+@derive(Copy, Eq)
+pub struct BrowseRect {
+    pub left: i32
+    pub top: i32
+    pub right: i32
+    pub bottom: i32
+}
+
+@derive(Eq)
+pub struct BrowseCard {
+    pub card: BrowseRect
+    pub main_image: BrowseRect
+    pub clip_info: BrowseRect
+    pub info_field: BrowseRect
+    pub title_text: BrowseRect
+    pub content_text: BrowseRect
+}
+
+@derive(Copy)
+priv struct CardTransform {
+    x: i32
+    y: i32
+    px: i32
+    py: i32
+    scale: f32
+}
+
+priv fn card_edge(origin: i32, pivot: i32, edge: i32, scale: f32) -> i32 {
+    std.f32.round((origin + pivot).to_f32() + (edge - pivot).to_f32() * scale).to_i32()
+}
+
+priv fn CardTransform.rect(t: CardTransform, l: i32, top: i32, r: i32, b: i32) -> BrowseRect {
+    BrowseRect {
+        left: card_edge(t.x, t.px, l, t.scale),
+        top: card_edge(t.y, t.py, top, t.scale),
+        right: card_edge(t.x, t.px, r, t.scale),
+        bottom: card_edge(t.y, t.py, b, t.scale),
+    }
+}
+
+pub fn aftka_browse_card(m: BrowseCardMetrics, column: i32, focused: bool) -> Option<BrowseCard> {
+    if m.width_px != 1920 || m.height_px != 1080 || m.dpi != 320 ||
+        m.title_height != 92 || m.content_height != 72 || m.clip_height != 41 ||
+        column < 0 || column > 1 {
+        return .None
+    }
+
+    let d = m.dpi / 160
+    let gap = 15 * d
+    let base_w = (200 * d).to_f32()
+    let base_h = (110 * d).to_f32()
+    let screen = m.width_px.to_f32()
+    let columns = (screen - screen * 0.1) / (base_w + gap.to_f32())
+    let whole = std.f32.trunc(columns)
+    let extra = (columns - whole) / whole
+    let w = (base_w + base_w * extra).to_i32()
+    let h = (base_h + base_h * extra).to_i32()
+    let small_zoom = std.f32.trunc(1.10 * 32768.0) / 32768.0
+    let t = CardTransform {
+        x: 56 * d + column * (w + gap), y: (130 + 16) * d,
+        px: w / 2, py: h / 2, scale: if focused { small_zoom } else { 1.0 },
+    }
+    let inset = 11 * d
+    let title = h + 7 * d
+    let content = title + m.title_height + 2 * d
+    let bottom = content + m.content_height + 8 * d
+    .Some(BrowseCard {
+        card: t.rect(0, 0, w, bottom),
+        main_image: t.rect(0, 0, w, h),
+        clip_info: t.rect(0, h - m.clip_height, w, h),
+        info_field: t.rect(0, h, w, bottom),
+        title_text: t.rect(inset, title, w - inset, title + m.title_height),
+        content_text: t.rect(inset, content, w - inset, content + m.content_height),
+    })
+}

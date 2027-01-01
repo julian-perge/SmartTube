@@ -88,6 +88,12 @@ Build the [API 28 player](../tools/player/fire/) in a temporary workspace with t
 
 New content takes precedence over live and Shorts labels. Upcoming videos also use the highlighted badge color. The host supplies localized strings, resolved colors and the video for preview.
 
+## Browse card bounds
+
+Compare the first two fully visible cards in the settled left-to-right Browse row on AFTKA. The reference screen is 1920 by 1080 at 320 dpi. Measure the title, content and clip heights before zoom. The captured values are 92, 72 and 41 pixels. The model rejects other measurements and columns.
+
+`GridFragmentHelper` distributes the spare row width across the cards. `BaseCardView` pivots the focus zoom about the main image. Use the compiled Leanback small zoom fraction when rounding each edge. Substituting a literal 1.10 moves the title top by one pixel. Check the image, clip strip, information field and both text rectangles in the focused and unfocused states. Leave text measurement, artwork, transitions and other layouts with the original renderer.
+
 ## Browse focus movement
 
 Use [move_browse_focus](../common/blood/browse_focus.blood) for ordered, loaded rows of focusable cards in a left-to-right layout. Supply the current row and column with stable row and card IDs. If either ID has changed, refresh the selection before moving.
@@ -158,6 +164,12 @@ Run `tv replay-fire-seek DIR` from a native build of `tools/tv`. Keep the logs p
 * Save one uninterrupted Media28 sequence in `player.raw`, from the enabled key 10 down through `trial=exact_output`. Use the clip with the preceding sync sample at 25 seconds and 10 frames per second.
 
 Both players must consume 3 and request 30,000 ms. Check the callback, original position and frame advance, all 50 suppressed outputs and the first submitted frame at 30 seconds. The two key-up records must stay together. They can occur before, during or after preroll, before the first visible submission. Reject a dispatch more than 20,000,000 ns early or 16,666,667 ns late. The logs cannot establish which frame the original displayed first or when the panel showed either picture.
+
+## Repeat mode
+
+[Repeat mode](../common/blood/repeat_mode.blood) advances from the button state. The caller saves the new mode before updating the button. Close and unrecognized button states cycle to All. A missing player suppresses the update.
+
+Loading a video displays the saved mode unless the video must close on completion. When playback ends, that close request still takes priority. Otherwise the Shorts loop setting can select One even when the button displays another mode.
 
 ## Number keys
 
@@ -253,6 +265,12 @@ At each query, `cues_at` returns positioned cues in input order, then joins the 
 
 Duration subtraction must fit a signed 64-bit integer. The original calculation can wrap on extreme timestamps. Blood reports overflow for those inputs.
 
+## Sound off
+
+[Sound off](../common/blood/sound_off.blood) caches the current audio format on each mute. Unmuting uses the cached format, which can be absent. The controller updates the player first, then the saved setting and finally the button. The host supplies format identities and handles persistence.
+
+On refresh, a missing player or initial format leaves the button alone. A default format or zero volume lights the button. If a required receiver disappears during a call, the model reports the failure and preserves earlier effects.
+
 ## Audio delay clock
 
 [Select the renderer](../common/blood/audio_delay.blood) from the saved delay in milliseconds, its enable flag and the audio sync fix request. The original factory chooses the custom renderer for an enabled nonzero delay or a requested sync fix. A disabled delay contributes zero even when the fix selects that renderer.
@@ -304,6 +322,12 @@ Pass the original eligible groups to [find_video_match](../common/blood/video_ma
 The manager can restore the previous winner at a group boundary. Flattening groups can therefore change the selected codec. Supply the device exclusion explicitly. When enabled, it skips narrow and square AV1 tracks before considering a fallback or an exact match.
 
 Keep a missing left codec error separate from an empty selection. Android still builds the groups, checks the device, applies overrides and starts playback. Removing both video_match files leaves the pair comparisons available.
+
+## Fire TV AAC timestamps
+
+Use `aftka_aac_slice` for the measured 48 kHz stereo AAC-LC fixture on AFTKA. Supply the zero-based decoded packet index from the start of the clip, the Android output timestamp in microseconds and the decoded frame count. Each packet contains 1,024 interleaved PCM frames. The decoder has removed one priming packet but its first output timestamp is 21,333 microseconds. Do not subtract that delay again from a timeline that already starts at zero.
+
+The helper rounds to the nearest sample within one microsecond and checks packet order before calling `pcm_window`. At 30 seconds the first slice starts 256 frames into decoded packet 1,407. The full clip ends halfway through the last packet. Check the packet count and the final submitted length at the caller. Other timestamp conventions, partial packets and sink timing need separate checks.
 
 ## Decoded audio frames
 

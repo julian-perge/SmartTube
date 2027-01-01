@@ -1,0 +1,67 @@
+namespace sidx
+
+@derive(Copy)
+pub struct AftkaAacFormat {
+    pub audio_object_type: u8,
+    pub sample_rate_hz: u32,
+    pub channels: u32,
+}
+
+@derive(Copy, Eq)
+pub enum AftkaAacError {
+    UnsupportedFormat,
+    InvalidPts,
+    Gap,
+    DuplicateOrReordered,
+    Overflow,
+}
+
+@derive(Copy)
+pub struct AftkaAacSlice {
+    pub first_frame: i64,
+    pub window: PcmWindow,
+}
+
+priv const AAC_LC_OBJECT_TYPE: u8 = 2
+priv const FIXTURE_PACKET_FRAMES: i64 = 1024
+priv const FIXTURE_REMOVED_PRIMING_FRAMES: i64 = 1024
+priv const PTS_SAMPLE_NUMERATOR: i64 = 6
+priv const PTS_SAMPLE_DENOMINATOR: i64 = 125
+
+pub fn aftka_aac_slice(
+    format: AftkaAacFormat,
+    pts_us: i64,
+    decoded_frames: u64,
+    expected_packet_index: u64,
+    seek_frame: i64,
+    end_frame_exclusive: i64,
+) -> Result<AftkaAacSlice, AftkaAacError> {
+    if format.audio_object_type != AAC_LC_OBJECT_TYPE || format.sample_rate_hz != 48000 ||
+        format.channels != 2 || decoded_frames != FIXTURE_PACKET_FRAMES.to_u64() {
+        return .Err(.UnsupportedFormat)
+    }
+    if expected_packet_index > ((std.i64.MAX - FIXTURE_PACKET_FRAMES) /
+        FIXTURE_PACKET_FRAMES).to_u64() {
+        return .Err(.Overflow)
+    }
+    if pts_us < 0 { return .Err(.InvalidPts) }
+
+    let whole_frames = (pts_us / PTS_SAMPLE_DENOMINATOR) * PTS_SAMPLE_NUMERATOR
+    let fractional_frame = (pts_us % PTS_SAMPLE_DENOMINATOR) * PTS_SAMPLE_NUMERATOR
+    let rounded_frames = (fractional_frame + PTS_SAMPLE_DENOMINATOR / 2) / PTS_SAMPLE_DENOMINATOR
+    let residual = fractional_frame - rounded_frames * PTS_SAMPLE_DENOMINATOR
+    if residual < -PTS_SAMPLE_NUMERATOR || residual > PTS_SAMPLE_NUMERATOR {
+        return .Err(.InvalidPts)
+    }
+
+    let first_frame = whole_frames + rounded_frames - FIXTURE_REMOVED_PRIMING_FRAMES
+    if first_frame < 0 || first_frame % FIXTURE_PACKET_FRAMES != 0 {
+        return .Err(.InvalidPts)
+    }
+    let expected_first = expected_packet_index.to_i64() * FIXTURE_PACKET_FRAMES
+    if first_frame > expected_first { return .Err(.Gap) }
+    if first_frame < expected_first { return .Err(.DuplicateOrReordered) }
+
+    let window = pcm_window(first_frame, decoded_frames, seek_frame, end_frame_exclusive)
+    .Ok(AftkaAacSlice { first_frame, window })
+}
