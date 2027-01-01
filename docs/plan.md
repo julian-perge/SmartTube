@@ -162,6 +162,12 @@ Call `dispatch` with the current time in milliseconds. A due request captures th
 
 The snapshot owns its key, the loaded record and the current speed settings. Its named entries have no serialization order. Keep the unnamed entry distinct from both an empty name and the literal name `null`. Java still serializes and saves the profile. To roll back the comparison, remove the profile and its tests and restore the previous queue.
 
+## Search group filtering
+
+[select_search_groups](../common/search/groups.blood) returns the original positions of the items that survive filtering. A missing list stays missing. A fully filtered list becomes empty. Both count as empty groups and retain their place in the result.
+
+The original search group drops a lockup at exactly 100 percent when its badge text is null. An empty badge string keeps the item. Supply the search setting for shorts and the global setting for mixes. Keep preference loading, continuation handling and service calls in the app. To undo the selector, remove both groups files and the filter fields from sections.blood.
+
 ## Search sections
 
 [search_sections](../common/search/sections.blood) reads the supplied TV search response in source order. Missing or null contents yield no list. Empty contents yield an empty list. A missing shelf still occupies its position. The first available horizontal, expanded or grid list wins, even when empty. Only horizontal continuations supply the page marker.
