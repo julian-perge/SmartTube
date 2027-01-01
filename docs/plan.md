@@ -78,6 +78,12 @@ Use the existing number-key seek case first. With number-key seeking enabled on 
 3. Build the [standalone ARM64 player](../tools/player/) and compare the installed players on the same silent H.264 clip. Keep an instrumented original separate from the unmodified package. Capture the measured duration, key consumption, requested seek, playback position and subsequent frames. Removing the diagnostic and its CI step leaves SmartTube's links and player untouched.
 4. Run `blood test` in [common/blood](../common/blood/) to check the first playback decision. The package has no production callers. Removing it and its workflow step leaves the original handler intact.
 
+## Browse focus movement
+
+Use [move_browse_focus](../common/blood/browse_focus.blood) for ordered, loaded rows of focusable cards in a left-to-right layout. Supply the current row and column with stable row and card IDs. If either ID has changed, refresh the selection before moving.
+
+Left and Right move one card within a row. Up and Down from the first card require confirmation that the destination row takes focus at its first card. Let the original UI handle edges, unloaded rows, other vertical moves and header transitions.
+
 ## Fire TV focus replay
 
 Start on the first card of the first row in the original F-Droid debug app on AFTKA, API 28, at 1920 by 1080 and 320 dpi. Save the initial UI hierarchy and one after each of Right, Left, Down and Up. Keep the captures private.

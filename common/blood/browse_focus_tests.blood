@@ -1,0 +1,59 @@
+namespace number_seek
+
+priv fn browse_rows() -> Vec<BrowseFocusRow> {
+    [
+        BrowseFocusRow { id: 10, cards: [100, 101], first_card_entry: true },
+        BrowseFocusRow { id: 20, cards: [100, 201], first_card_entry: true },
+    ]
+}
+
+test "Browse focus follows the Fire TV replay and keeps row and card identity" {
+    let rows = browse_rows()
+    let focus = BrowseFocus { row: 0, column: 0, row_id: 10, card_id: 100 }
+    let steps: Vec<(BrowseDirection, u64, u64, u64, u64)> = [
+        (.Right, 0, 1, 10, 101),
+        (.Left, 0, 0, 10, 100),
+        (.Down, 1, 0, 20, 100),
+        (.Up, 0, 0, 10, 100),
+    ]
+    for (key, row, column, row_id, card_id) in steps {
+        let moved = move_browse_focus(rows, .Some(focus), .Some(key))
+        assert moved is .Moved(next) && next.row == row && next.column == column &&
+            next.row_id == row_id && next.card_id == card_id
+        if moved is .Moved(next) { focus = next }
+    }
+}
+
+test "Browse focus defers edges and unconfirmed vertical entries" {
+    let rows = browse_rows()
+    let top = BrowseFocus { row: 0, column: 0, row_id: 10, card_id: 100 }
+    let right = BrowseFocus { row: 0, column: 1, row_id: 10, card_id: 101 }
+    let bottom = BrowseFocus { row: 1, column: 0, row_id: 20, card_id: 100 }
+    let cases: Vec<(BrowseFocus, BrowseDirection)> = [
+        (top, .Left), (top, .Up), (right, .Right), (bottom, .Down), (right, .Down),
+    ]
+    for (focus, key) in cases {
+        assert move_browse_focus(rows, .Some(focus), .Some(key)) is .Unsupported
+    }
+    rows[1].first_card_entry = false
+    assert move_browse_focus(rows, .Some(top), .Some(.Down)) is .Unsupported
+    rows[1].first_card_entry = true
+    rows[1].cards.clear()
+    assert move_browse_focus(rows, .Some(top), .Some(.Down)) is .Unsupported
+}
+
+test "Browse focus rejects missing, out-of-bounds and stale focus input" {
+    let rows = browse_rows()
+    let top = BrowseFocus { row: 0, column: 0, row_id: 10, card_id: 100 }
+    assert move_browse_focus(rows, .None, .Some(.Right)) is .MissingInput
+    assert move_browse_focus(rows, .Some(top), .None) is .MissingInput
+    assert move_browse_focus([], .Some(top), .Some(.Right)) is .OutOfBounds
+    let far_row = BrowseFocus { row: std.u64.MAX, column: 0, row_id: 10, card_id: 100 }
+    let far_card = BrowseFocus { row: 0, column: std.u64.MAX, row_id: 10, card_id: 100 }
+    assert move_browse_focus(rows, .Some(far_row), .Some(.Down)) is .OutOfBounds
+    assert move_browse_focus(rows, .Some(far_card), .Some(.Right)) is .OutOfBounds
+    let wrong_row = BrowseFocus { row: 0, column: 0, row_id: 20, card_id: 100 }
+    let wrong_card = BrowseFocus { row: 0, column: 0, row_id: 10, card_id: 101 }
+    assert move_browse_focus(rows, .Some(wrong_row), .Some(.Right)) is .StaleFocus
+    assert move_browse_focus(rows, .Some(wrong_card), .Some(.Right)) is .StaleFocus
+}
