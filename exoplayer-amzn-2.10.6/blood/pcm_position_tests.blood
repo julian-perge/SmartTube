@@ -118,6 +118,59 @@ test "PCM validates timestamp boundaries with ordered mismatch payloads and erro
     assert track.read(input, pcm_no_reset)?.position_us == 5003000
 }
 
+test "PCM retains sampled latency on exception and disables the method across replacement" {
+    let track = PcmPosition.new(48000, 480, true, 0)?
+    let input = pcm_read(500000, 1000)
+    input.latency_ms = .Some(22)
+    assert track.read(input, pcm_no_reset)?.position_us == -11000
+
+    input = pcm_read(1000000, 20000)
+    input.latency_ms = .None
+    input.latency_failed = true
+    input.position_time_us = std.i64.MIN
+    let overflow: Option<PcmPositionResult> = try track.read(input, pcm_no_reset)
+    assert overflow.is_none()
+    input.position_time_us = 1000000
+    input.latency_failed = false
+    let missing: Option<PcmPositionResult> = try track.read(input, pcm_no_reset)
+    assert missing.is_none()
+    input.latency_failed = true
+    let failed = track.read(input, pcm_no_reset)?
+    assert failed.position_us == 248500
+    assert failed.invalid_latency_us.is_none()
+
+    input = pcm_read(1500000, 1000)
+    input.latency_ms = .None
+    assert track.read(input, pcm_no_reset)?.position_us == 495335
+    track.replace_track(48000, 480, 1501000000)?
+    input = pcm_read(2000000, 1000)
+    input.latency_ms = .None
+    assert track.read(input, pcm_no_reset)?.position_us == 1000
+}
+
+test "PCM replacement resets track state and keeps the latency polling deadline" {
+    let track = PcmPosition.new(48000, 480, true, 0)?
+    let input = pcm_read(500000, 1000)
+    input.latency_ms = .Some(22)
+    input.timestamp = pcm_stamp(48, 500000)
+    assert track.read(input, pcm_no_reset)?.position_us == 1000
+
+    track.replace_track(24000, 480, 501000000)?
+    input = pcm_read(502000, 1000)
+    input.latency_ms = .Some(30)
+    assert track.read(input, pcm_no_reset)?.position_us == 1000
+
+    input = pcm_read(999999, 1000)
+    input.latency_ms = .None
+    assert track.read(input, pcm_no_reset)?.position_us == 250000
+    input = pcm_read(1000000, 1000)
+    input.latency_ms = .None
+    let missing: Option<PcmPositionResult> = try track.read(input, pcm_no_reset)
+    assert missing.is_none()
+    input.latency_ms = .Some(30)
+    assert track.read(input, pcm_no_reset)?.position_us == 240001
+}
+
 test "PCM stationary and advancing timestamps skip latency and fall back after loss" {
     let track = PcmPosition.new(1000, 0, true, 0)?
     let input = pcm_read(500000, 1000)

@@ -343,7 +343,9 @@ Keep a missing left codec error separate from an empty selection. Android still 
 
 ## PCM playback position
 
-Create a [PcmPosition](../exoplayer-amzn-2.10.6/blood/pcm_position.blood) for each API 28 linear PCM track at normal speed. Supply the sample rate, buffer size in frames and whether the platform can report latency. Pass the sampling and position clocks separately. The head readings are already in microseconds. The fallback can use a different observation.
+Create a [PcmPosition](../exoplayer-amzn-2.10.6/blood/pcm_position.blood) for the first API 28 linear PCM track at normal speed. Supply the sample rate, buffer size in frames and whether the platform can report latency. Pass the sampling and position clocks separately. The head readings are already in microseconds. The fallback can use a different observation.
+
+Set `latency_failed` only when the platform call throws. The tracker keeps its previous latency and disables further calls. When the same tracker attaches to a new track, use `replace_track`. This resets the measured latency and position history while preserving the polling schedule and whether the method remains available.
 
 Pass an outer `.None` for a missing timestamp observation and `.Some(.None)` when the track returned no timestamp. The selector uses a ten-sample offset window when timestamps are unavailable. It reports rejected timestamps and excessive latency to the caller. A failed read leaves the state unchanged.
 
