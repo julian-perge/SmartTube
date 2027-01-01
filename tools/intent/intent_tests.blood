@@ -1,0 +1,84 @@
+namespace intentprobe
+
+priv fn scan(field: u32, value: str) -> u32 {
+    let mask: u32 = 31
+    for i in 0..value.len() {
+        mask = match_byte(field, mask, i.to_u32(), value.byte(i).to_u32())
+    }
+    match_byte(field, mask, value.len().to_u32(), 0)
+}
+
+test "fixed cold fixtures and precedence" {
+    let main = scan(0, "android.intent.action.MAIN")
+    let view_action = scan(0, "android.intent.action.VIEW")
+    let send = scan(0, "android.intent.action.SEND")
+    let data_a = scan(1, "https://youtu.be/AAAAAAAAAAA")
+    let text_b = scan(3, "https://youtu.be/BBBBBBBBBBB")
+    let plain = scan(2, "text/plain")
+    assert intent_end(0, 1, main, 0, 0, 0) == 1
+    assert intent_end(0, 3, view_action, data_a, 0, 0) == 2
+    assert intent_end(0, 13, send, 0, plain, text_b) == 5
+    assert intent_end(0, 11, view_action, data_a, 0, text_b) == 2
+}
+
+test "private lifecycle actions carry no URI or extras" {
+    let a = scan(0, "local.blood.intent28.A")
+    let b = scan(0, "local.blood.intent28.B")
+    assert intent_end(0, 1, a, 0, 0, 0) == 2
+    assert intent_end(0, 1, b, 0, 0, 0) == 3
+    assert intent_end(0, 1, scan(0, "local.blood.intent28.AB"), 0, 0, 0) == 14
+    assert intent_end(0, 3, a, 1, 0, 0) == 18
+}
+
+test "transport and malformed fixture rejections" {
+    let view_action = scan(0, "android.intent.action.VIEW")
+    let text_b = scan(3, "https://youtu.be/BBBBBBBBBBB")
+    assert intent_end(0, 0, 0, 0, 0, 0) == 13
+    assert intent_end(0, 1, scan(0, ""), 0, 0, 0) == 14
+    assert intent_end(0, 1, view_action, 0, 0, 0) == 15
+    assert intent_end(0, 11, view_action, scan(1, ""), 0, text_b) == 16
+    assert intent_end(0, 3, view_action, scan(1, "https://youtu.be/AAAAAAAAAA"), 0, 0) == 16
+    assert intent_end(0, 3, view_action, scan(1, "https://youtu.be/AAAAAAAAAAAA"), 0, 0) == 16
+    assert intent_end(0, 9, scan(0, "android.intent.action.SEND"), 0, 0, text_b) == 17
+    for error in 10..13 {
+        let result = intent_end(error.to_u32(), 3, view_action, 1, 0, 0)
+        assert result == error.to_u32()
+        assert intent_step(1, 1, result) == 19
+    }
+}
+
+test "resume and restoration observe while fresh creations dispatch" {
+    assert intent_step(0, 1, 1) == 2
+    let first = intent_step(0, 1, 2)
+    assert first == 10
+    assert intent_step(first & 3, 1, 2) == 6
+    assert intent_step(first & 3, 3, 2) == 6
+    assert intent_step(first & 3, 3, 3) == 6
+    assert intent_step(0, 3, 3) == 6
+    assert intent_step(2, 3, 10) == 18
+    assert intent_step(1, 2, 2) == 7
+    assert intent_step(1, 1, 2) == 43
+    assert intent_step(1, 1, 3) == 43
+}
+
+priv fn discrepancy(actual: [u32], expected: [u32]) -> u32 {
+    if actual.len() != expected.len() { return 1 }
+    for i in 0..expected.len() {
+        let changed = actual[i] ^ expected[i]
+        if changed >> 16 != 0 { return 1 }
+        if changed >> 8 != 0 { return 2 }
+        if changed != 0 { return 3 }
+    }
+    0
+}
+
+test "trace controls identify fixture, decision and lifecycle discrepancies" {
+    let create = 0x010200 | (intent_step(0, 1, 2) & 60)
+    let start: u32 = 0x040000
+    let resume = 0x030200 | (intent_step(2, 3, 2) & 60)
+    let expected: Vec<u32> = [0x010208, 0x040000, 0x030204]
+    assert discrepancy([create, start, resume], expected) == 0
+    assert discrepancy([create, start, resume], [0x010308, start, resume]) == 2
+    assert discrepancy([create, start, 0x030208], expected) == 3
+    assert discrepancy([create, resume], expected) == 1
+}

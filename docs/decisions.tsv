@@ -1,4 +1,5 @@
 ts	phase	decision	why	evidence	result
+2027-01-01T09:52:00Z	M5	Measure intent delivery separately from routing	A running process can host a new activity or reuse the previous one	plan.md#fire-tv-intent-delivery	Keep the original entry points until repeated launches preserve both actions in order
 2027-01-01T09:19:00Z	M2	Track the PCM playback head separately from timestamp polling	The sink tests for stalls after an incomplete write and estimates playback after stop	plan.md#pcm-playback-head	Keep hardware reads and flush operations in the caller
 2027-01-01T05:28:30Z	M1	Target AFTSSS on PS7718.5828N for the first delivery	The replacement Fire TV Stick has a different build with the same API 28 and ARMv7 ABI	plan.md#what-has-to-pass, STATUS.md	Keep the pinned source and all guards. Record earlier AFTKA results separately.
 2027-01-01T03:18:35Z	M1	Test timed video in a dedicated Fire TV package	The shared number-key path needs an installed ARMv7 check without changing Stable	tools/player/fire/README.md, plan.md#fire-tv-timed-video	Keep the existing ARM64 diagnostic and all original variants
