@@ -1,0 +1,117 @@
+namespace number_seek
+
+priv fn saved_subtitle(language: Option<str>, codec: Option<str>, bitrate: i32) -> Option<SubtitleMatchFormat> {
+    .Some(SubtitleMatchFormat { subtitle: SubtitleFormat { language: language.clone() }, codec: codec.clone(), bitrate })
+}
+
+priv fn subtitle_location(group_index: i32, track_index: i32) -> Option<SubtitleTrackLocation> {
+    .Some(SubtitleTrackLocation { group_index, track_index })
+}
+
+priv fn subtitle_slot(group_index: i32, track_index: i32, move format: Option<SubtitleMatchFormat>) -> Option<SubtitleMatchTrack> {
+    .Some(SubtitleMatchTrack { location: SubtitleTrackLocation { group_index, track_index }, format })
+}
+
+test "subtitle selection matches the original ordered group fixtures in three locales" {
+    for locale in ["en", "tr", "az"] {
+        let origin = saved_subtitle(.Some("fr"), .None, -1)
+        let manual = saved_subtitle(.Some("fr"), .None, -1)
+        let auto = saved_subtitle(.Some("fr*"), .None, -1)
+        let german = saved_subtitle(.Some("de"), .None, -1)
+        let spanish = saved_subtitle(.Some("es"), .None, -1)
+        assert find_subtitle_match(origin, [.Some([subtitle_slot(0, 0, auto.clone()), subtitle_slot(0, 1, manual.clone())]),
+            .Some([subtitle_slot(1, 0, german.clone())])], locale, false)? == subtitle_location(0, 1)
+        assert find_subtitle_match(origin, [.Some([subtitle_slot(0, 0, auto.clone())]),
+            .Some([subtitle_slot(1, 0, auto.clone())])], locale, false)? == subtitle_location(1, 0)
+        assert find_subtitle_match(origin, [.Some([subtitle_slot(0, 0, german.clone())]),
+            .Some([subtitle_slot(1, 0, move spanish)])], locale, false)? == .None
+        let cases: Vec<(Option<str>, i32, i32, i32)> = [
+            (.None, -1i32, 0i32, 0i32), (.None, 100, 1, 0), (.Some("wvtt"), 100, 0, 1)
+        ]
+        for (codec, bitrate, group, track) in cases {
+            let wanted = saved_subtitle(.Some("fr"), codec, -1)
+            let first = saved_subtitle(.Some("fr"), codec, bitrate)
+            let second = saved_subtitle(.Some("fr"), codec, if bitrate == -1 { -1 } else { 200 })
+            let third = saved_subtitle(.Some("fr"), codec, if bitrate == -1 { -1 } else { 300 })
+            assert find_subtitle_match(wanted, [.Some([subtitle_slot(0, 0, move first), subtitle_slot(0, 1, move second)]),
+                .Some([subtitle_slot(1, 0, move third)])], locale, false)? == subtitle_location(group, track)
+        }
+    }
+}
+
+test "subtitle selection skips sparse slots and returns the selected object's coordinates" {
+    let origin = saved_subtitle(.None, .None, -1)
+    let groups: Vec<Option<Vec<Option<SubtitleMatchTrack>>>> = [.None, .Some([]), .Some([.None, subtitle_slot(9, 6, .None),
+        subtitle_slot(9, 2, saved_subtitle(.Some(""), .None, -1)), subtitle_slot(9, 17, origin.clone()),
+        subtitle_slot(9, 3, origin.clone())])]
+    assert find_subtitle_match(origin, groups, "en", false)? == subtitle_location(9, 17)
+    assert find_subtitle_match(.None, groups, "en", false)? == .None
+    assert find_subtitle_match(origin, [.Some([.None, subtitle_slot(5, 7, .None)])], "en", false)? == .None
+}
+
+test "subtitle selection uses supplied raw languages and propagates unsupported casing" {
+    let origin = saved_subtitle(.Some("I"), .None, -1)
+    let groups: Vec<Option<Vec<Option<SubtitleMatchTrack>>>> =
+        [.Some([subtitle_slot(0, 0, saved_subtitle(.Some("i*"), .None, -1))])]
+    assert find_subtitle_match(origin, groups, "en", false)? == subtitle_location(0, 0)
+    assert find_subtitle_match(origin, groups, "tr", false)? == .None
+    assert find_subtitle_match(origin, groups, "az", false)? == .None
+    let cyrillic = saved_subtitle(.Some("ёлка"), .None, -1)
+    assert find_subtitle_match(cyrillic,
+        [.Some([subtitle_slot(0, 0, saved_subtitle(.Some("ЕЛКА*"), .None, -1))])], "en", false)? == subtitle_location(0, 0)
+    let unsupported: Vec<Option<Vec<Option<SubtitleMatchTrack>>>> =
+        [.Some([subtitle_slot(0, 0, saved_subtitle(.Some("ΟΣ"), .None, -1))])]
+    let rejected = try {
+        let _ = find_subtitle_match(origin, unsupported, "en", false)?
+        false
+    } catch {
+        UnsupportedSubtitleCasing {} => true
+        UnsupportedSubtitleCodec {} => false
+    }
+    assert rejected
+}
+
+test "subtitle selection honors codec weights and exact bitrate exits" {
+    let origin = saved_subtitle(.Some("fr"), .None, -1)
+    let avc = saved_subtitle(.Some("fr"), .Some("AVC1.1"), 1)
+    let vp9 = saved_subtitle(.Some("fr"), .Some("VP09.2"), 2)
+    let groups: Vec<Option<Vec<Option<SubtitleMatchTrack>>>> =
+        [.Some([subtitle_slot(5, 4, avc.clone()), subtitle_slot(5, 3, vp9.clone())])]
+    assert find_subtitle_match(origin, groups, "en", false)? == subtitle_location(5, 3)
+    assert find_subtitle_match(origin, groups, "en", true)? == subtitle_location(5, 4)
+    let exact = saved_subtitle(.Some("fr"), .Some("wvtt"), -1)
+    assert find_subtitle_match(origin, [.Some([subtitle_slot(5, 3, move vp9)]),
+        .Some([subtitle_slot(8, 9, move exact)])], "en", false)? == subtitle_location(8, 9)
+}
+
+test "subtitle selection restores a requested codec across groups and uses short codec names at ties" {
+    let origin = saved_subtitle(.Some("fr"), .Some("VP9.0"), -1)
+    let matching = saved_subtitle(.Some("fr"), .Some("vp09.2"), 1)
+    let other = saved_subtitle(.Some("fr"), .Some("avc1.1"), 2)
+    assert find_subtitle_match(origin, [.Some([subtitle_slot(0, 0, matching.clone())]),
+        .Some([subtitle_slot(1, 0, other.clone())])], "en", true)? == subtitle_location(0, 0)
+    assert find_subtitle_match(origin, [.Some([subtitle_slot(0, 0, move other), subtitle_slot(0, 1, move matching)])],
+        "en", true)? == subtitle_location(0, 0)
+    let marked_match = saved_subtitle(.Some("fr*"), .Some("vp09.2"), 1)
+    let marked_other = saved_subtitle(.Some("fr*"), .Some("avc1.1"), 2)
+    assert find_subtitle_match(origin,
+        [.Some([subtitle_slot(0, 0, move marked_other), subtitle_slot(0, 1, move marked_match)])],
+        "en", true)? == subtitle_location(0, 1)
+}
+
+test "subtitle selection checks codec casing only on the paths that use codec equality" {
+    let origin = saved_subtitle(.Some("fr"), .Some("WVTTI"), -1)
+    let groups: Vec<Option<Vec<Option<SubtitleMatchTrack>>>> =
+        [.Some([subtitle_slot(0, 0, saved_subtitle(.Some("fr*"), .Some("wvttı"), 1))])]
+    let rejected = try {
+        let _ = find_subtitle_match(origin, groups, "tr", false)?
+        false
+    } catch {
+        UnsupportedSubtitleCodec {} => true
+        UnsupportedSubtitleCasing {} => false
+    }
+    assert rejected
+    let exact = saved_subtitle(.Some("fr"), .Some("wvttı"), -1)
+    assert find_subtitle_match(origin, [.Some([subtitle_slot(0, 1, move exact)])],
+        "tr", false)? == subtitle_location(0, 1)
+}

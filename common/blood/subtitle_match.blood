@@ -1,0 +1,105 @@
+namespace number_seek
+
+@derive(Copy, Eq)
+pub struct SubtitleTrackLocation {
+    pub group_index: i32
+    pub track_index: i32
+}
+
+pub struct SubtitleMatchFormat {
+    pub subtitle: SubtitleFormat
+    pub codec: Option<str>
+    pub bitrate: i32
+}
+
+pub struct SubtitleMatchTrack {
+    pub location: SubtitleTrackLocation
+    pub format: Option<SubtitleMatchFormat>
+}
+
+@derive(Copy)
+pub struct UnsupportedSubtitleCodec {}
+
+priv fn subtitle_match_codec_equals(left: Option<SubtitleMatchFormat>, right: SubtitleMatchFormat,
+    locale: VideoCodecLocale) -> bool fails { UnsupportedSubtitleCodec } {
+    let .Some(format) = left else { return false }
+    let .Some(a) = format.codec else { return false }
+    let .Some(b) = right.codec else { return false }
+    if a == b { return true }
+    if !std.text.is_ascii(a) || !std.text.is_ascii(b) { fail UnsupportedSubtitleCodec {} }
+    video_short_codec(a, locale) == video_short_codec(b, locale)
+}
+
+priv fn subtitle_match_codec_weight(format: Option<SubtitleMatchFormat>, preferences: VideoPreferences) -> i32 {
+    let .Some(track) = format else { return 0 }
+    video_codec_weight(.Some(VideoFormat {
+        id: .None, width: -1, height: -1, fps: -1.0, codec: track.codec.clone(), bitrate: track.bitrate
+    }), preferences)
+}
+
+priv fn subtitle_match_language(format: Option<SubtitleMatchFormat>) -> Option<SubtitleFormat> {
+    if format is .Some(track) { .Some(track.subtitle.clone()) } else { .None }
+}
+
+pub fn find_subtitle_match(origin: Option<SubtitleMatchFormat>, groups: [Option<Vec<Option<SubtitleMatchTrack>>>],
+    locale_language: str, prefer_avc_over_vp9: bool) -> Option<SubtitleTrackLocation>
+    fails { UnsupportedSubtitleCasing, UnsupportedSubtitleCodec } {
+    let .Some(wanted) = origin else { return .None }
+    let locale: VideoCodecLocale = match locale_language {
+        "tr" => .Turkish
+        "az" => .Azerbaijani
+        _ => .Default
+    }
+    let preferences = VideoPreferences { alternate_presets: false, prefer_avc_over_vp9 }
+    let wanted_language: Option<SubtitleFormat> = .Some(wanted.subtitle.clone())
+    let winner: Option<SubtitleTrackLocation> = .None
+    let winner_format: Option<SubtitleMatchFormat> = .None
+
+    for group in groups {
+        let .Some(tracks) = group else { continue }
+        let previous = winner
+        let previous_format = winner_format.clone()
+
+        for slot in tracks {
+            let .Some(candidate) = slot else { continue }
+            let .Some(format) = candidate.format else { continue }
+            let candidate_language: Option<SubtitleFormat> = .Some(format.subtitle.clone())
+            let bounds = subtitle_in_bounds(wanted_language, candidate_language, locale_language)?
+            if bounds < 0 { continue }
+            if bounds == 0 && format.bitrate == wanted.bitrate { return .Some(candidate.location) }
+
+            let score = compare_subtitle(candidate_language, subtitle_match_language(winner_format), locale_language)?
+            let replace = if score == 0 {
+                subtitle_match_codec_equals(candidate.format, wanted, locale)? ||
+                    (!subtitle_match_codec_equals(winner_format, wanted, locale)? &&
+                        subtitle_match_codec_weight(winner_format, preferences) <=
+                            subtitle_match_codec_weight(candidate.format, preferences))
+            } else {
+                score > 0 && subtitle_match_codec_weight(winner_format, preferences) <=
+                    subtitle_match_codec_weight(candidate.format, preferences)
+            }
+            if replace {
+                winner = .Some(candidate.location)
+                winner_format = candidate.format.clone()
+            }
+        }
+
+        let restore = if subtitle_match_codec_equals(winner_format, wanted, locale)? {
+            subtitle_match_codec_equals(previous_format, wanted, locale)? &&
+                compare_subtitle(subtitle_match_language(previous_format), subtitle_match_language(winner_format),
+                    locale_language)? > 0
+        } else {
+            subtitle_match_codec_equals(previous_format, wanted, locale)? ||
+                (compare_subtitle(subtitle_match_language(previous_format), subtitle_match_language(winner_format),
+                    locale_language)? == 0 &&
+                    subtitle_match_codec_weight(previous_format, preferences) >
+                        subtitle_match_codec_weight(winner_format, preferences))
+        }
+        if restore {
+            winner = previous
+            winner_format = move previous_format
+        }
+    }
+
+    winner
+}
