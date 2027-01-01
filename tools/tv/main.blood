@@ -126,6 +126,18 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.St
         std.sys.Stdio.write_out("$report\n") catch { std.sys.IoError { .. } => return 1 }
         return 0
     }
+    if args.len() > 0 && args[0] == "replay-fire-seek" {
+        if args.len() != 2 || args[1].is_empty() {
+            std.sys.Stdio.eprintln("tv replay-fire-seek DIR")
+            return 2
+        }
+        let report = replay_fire_seek(args[1]) catch { Invalid { reason } => {
+            std.sys.Stdio.eprintln(reason)
+            return 1
+        } }
+        std.sys.Stdio.write_out("$report\n") catch { std.sys.IoError { .. } => return 1 }
+        return 0
+    }
     let trial = arguments(args) catch { Invalid { reason } => {
         std.sys.Stdio.eprintln(reason)
         return 2

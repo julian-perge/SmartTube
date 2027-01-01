@@ -1,0 +1,168 @@
+namespace tv
+
+priv fn original_seek_fixture() -> str {
+    std.text.join([
+        "open asset silent100seconds.mp4",
+        "setPositionMs=30000 duration=100000 before=7123",
+        "onSeekPositionChanged=30000 restoreLiveEdge=false",
+        "key=10 consumed=true",
+        "delay=0 position=30000 rendered=71",
+        "delay=500 position=30427 rendered=75",
+        "delay=1500 position=31403 rendered=86",
+        "delay=3000 position=32975 rendered=100",
+    ], "\n")
+}
+
+priv const SEEK_UP: str = "key=10 action=1 previous=0 enabled=true forward=false\nfinish code=10 action=1 consumed=0"
+
+priv fn player_seek_fixture(dispatch: str, up_after: u64) -> str fails { NotFound } {
+    let events: Vec<str> = [
+        "key=10 action=0 previous=1 enabled=true forward=true",
+        "available=true",
+        "read=100000",
+        "read=100000",
+        "asset offset=512 bytes=1234567",
+        "seek_us=30000000 sync_us=25000000",
+        "trial=pending",
+        "set=30000 ok=1",
+        "notify=30000 restore_live_edge=false",
+        "feedback=30000 text=0:30",
+        "handled=true requested=30000 applied=true",
+        "finish code=10 action=0 consumed=1",
+    ]
+    let up_index = events.len() + up_after
+    for frame in 250..300 {
+        events.push("output_us=${frame * 100000} target_us=30000000 render=false ok=1")
+    }
+    events.insert(up_index, SEEK_UP.clone())?
+    events.push("output_us=30000000 target_us=30000000 render=true ok=1 requested_ns=200000000 dispatch_ns=$dispatch")
+    events.push("first_us=30000000 expected_us=30000000 exact=true planted_plus_frame=false")
+    events.push("trial=exact_output")
+    std.text.join(events, "\n")
+}
+
+test "Fire seek CLI requires both files and replays with offline services" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.push_arg("replay-fire-seek")
+        assert main() == 2
+        std.sys.Env.Test.push_arg("trial")
+        std.sys.Fs.create_dir("trial")?
+        assert main() == 1
+        let original = original_seek_fixture().replace("\n", "\r\n")
+        std.sys.write_text("trial/original.raw", "$original\r\n")?
+        assert main() == 1
+        let player = player_seek_fixture("180000000", 25)?
+        std.sys.write_text("trial/player.raw", "$player\n")?
+        assert main() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? ==
+            "digit=3 consumed request_ms=30000 original=advancing player=50-suppressed first_us=30000000\n"
+        std.sys.write_text("trial/player.raw", player_seek_fixture("179999999", 50)?)?
+        assert main() == 1
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("player.raw: early Media28 submission")
+        std.sys.write_text("trial/player.raw", player_seek_fixture("216666668", 1)?)?
+        assert main() == 1
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("player.raw: late Media28 submission")
+    }
+}
+
+test "Fire seek rejects malformed original input and stalled playback" {
+    let original = original_seek_fixture()
+    check_original_fire_seek(original)?
+    check_original_fire_seek(original.replace("before=7123", "before=29999"))?
+    check_original_fire_seek(original.replace("before=7123", "before=0").replace("30427 rendered=75", "30000 rendered=71"))?
+    for (good, bad) in [
+        ("silent100seconds.mp4", "other.mp4"),
+        ("duration=100000", "duration=99999"),
+        ("setPositionMs=30000", "setPositionMs=30001"),
+        ("rendered=71", "rendered=0"),
+        ("before=7123", "before=30000"),
+        ("before=7123", "before=-1"),
+        ("before=7123", "before=+7123"),
+        ("before=7123", "before=07123"),
+        ("before=7123", "before="),
+        ("restoreLiveEdge=false", "restoreLiveEdge=true"),
+        ("consumed=true", "consumed=false"),
+        ("delay=0 position=30000", "delay=0 position=30001"),
+        ("delay=500", "delay=501"),
+        ("30427 rendered=75", "29999 rendered=75"),
+        ("31403 rendered=86", "30427 rendered=86"),
+        ("31403 rendered=86", "31403 rendered=75"),
+        ("32975 rendered=100", "31402 rendered=100"),
+        ("32975 rendered=100", "40000 rendered=100"),
+        ("32975 rendered=100", "32975 rendered=86"),
+        ("rendered=100", "rendered=100.0"),
+        ("rendered=100", "rendered=18446744073709551616"),
+        ("key=10 consumed=true\n", ""),
+    ] {
+        assert (try check_original_fire_seek(original.replace(good, bad))).is_err()
+    }
+    assert (try check_original_fire_seek("$original\n\n")).is_err()
+}
+
+test "Fire seek requires one ordered Media28 trial and all exact preroll evidence" {
+    let player = player_seek_fixture("200000000", 25)?
+    check_player_fire_seek(player)?
+    for (good, bad) in [
+        ("action=0 previous=1", "action=0 previous=0"),
+        ("available=true", "available=false"),
+        ("read=100000\nread=100000", "read=100000\nread=99999"),
+        ("read=100000\nread=100000", "read=99999\nread=100000"),
+        ("read=100000\nread=100000", "read=100000"),
+        ("offset=512", "offset=5e2"),
+        ("bytes=1234567", "bytes=0"),
+        ("offset=512", "offset=9223372036854775807"),
+        ("sync_us=25000000", "sync_us=24900000"),
+        ("trial=pending", "trial=exact_output"),
+        ("set=30000 ok=1", "set=30000 ok=0"),
+        ("restore_live_edge=false", "restore_live_edge=true"),
+        ("feedback=30000 text=0:30", "feedback=30000 text=00:30"),
+        ("applied=true", "applied=false"),
+        ("action=0 consumed=1", "action=0 consumed=0"),
+        ("action=1 consumed=0", "action=1 consumed=1"),
+        ("output_us=25000000", "output_us=25100000"),
+        ("output_us=27400000 target_us=30000000 render=false ok=1\n", ""),
+        ("output_us=29900000 target_us=30000000 render=false", "output_us=29900000 target_us=30000000 render=true"),
+        ("output_us=30000000 target_us", "output_us=30100000 target_us"),
+        ("requested_ns=200000000", "requested_ns=0"),
+        ("requested_ns=200000000", "requested_ns=9223372036854775808"),
+        ("dispatch_ns=200000000", "dispatch_ns=0"),
+        ("dispatch_ns=200000000", "dispatch_ns=200000000 extra=1"),
+        ("first_us=30000000", "first_us=30100000"),
+        ("planted_plus_frame=false", "planted_plus_frame=true"),
+        ("trial=exact_output", "trial=exact_output\ntrial=pending"),
+        ("trial=pending", "trial=pending\n"),
+    ] {
+        assert (try check_player_fire_seek(player.replace(good, bad))).is_err()
+    }
+}
+
+test "Fire seek permits one contiguous key-up pair anywhere in preroll" {
+    for up_after in [0u64, 1, 25, 50] {
+        check_player_fire_seek(player_seek_fixture("200000000", up_after)?)?
+    }
+    let player = player_seek_fixture("200000000", 25)?
+    let pair = std.text.split_once(SEEK_UP, "\n")?
+    let frame = "output_us=27500000 target_us=30000000 render=false ok=1"
+    let down = "finish code=10 action=0 consumed=1"
+    let first = "first_us=30000000 expected_us=30000000 exact=true planted_plus_frame=false"
+    let without_up = player.replace("$SEEK_UP\n", "")
+    assert (try check_player_fire_seek(without_up)).is_err()
+    for (good, bad) in [
+        ("$SEEK_UP\n$frame", "${pair.before}\n$frame\n${pair.after}"),
+        (SEEK_UP, "${pair.after}\n${pair.before}"),
+        (SEEK_UP, "$SEEK_UP\n$SEEK_UP"),
+        (SEEK_UP, "$SEEK_UP\nextra"),
+        ("output_us=29800000 target_us=30000000 render=false ok=1\noutput_us=29900000 target_us=30000000 render=false ok=1", SEEK_UP),
+    ] {
+        assert (try check_player_fire_seek(player.replace(good, bad))).is_err()
+    }
+    assert (try check_player_fire_seek(without_up.replace(down, "$SEEK_UP\n$down"))).is_err()
+    assert (try check_player_fire_seek(without_up.replace(first, "$SEEK_UP\n$first"))).is_err()
+}
+
+test "Fire seek enforces both inclusive dispatch bounds" {
+    check_player_fire_seek(player_seek_fixture("180000000", 0)?)?
+    check_player_fire_seek(player_seek_fixture("216666667", 0)?)?
+    assert (try check_player_fire_seek(player_seek_fixture("179999999", 0)?)).is_err()
+    assert (try check_player_fire_seek(player_seek_fixture("216666668", 0)?)).is_err()
+}

@@ -1,0 +1,103 @@
+namespace tv
+
+priv fn fire_seek_lines(raw: str) -> Vec<str> {
+    let lf = raw.replace("\r\n", "\n")
+    let body = std.text.strip_suffix(lf, "\n") ?? lf
+    body.split("\n")
+}
+
+priv fn seek_field(raw: str, prefix: str, label: str) -> str fails { Invalid } {
+    std.text.strip_prefix(raw, prefix) catch { _ => fail Invalid { reason: "expected $label" } }
+}
+
+priv fn seek_pair(raw: str, fields: (str, str), label: str) -> (u64, u64) fails { Invalid } {
+    let (prefix, separator) = fields
+    let tail = seek_field(raw, prefix, label)?
+    let pair = std.text.split_once(tail, separator) catch { _ => fail Invalid { reason: "invalid $label" } }
+    (count(pair.before, label)?, count(pair.after, label)?)
+}
+
+priv fn check_original_fire_seek(raw: str) fails { Invalid } {
+    let lines = fire_seek_lines(raw)
+    require(lines.len() == 8, "expected eight original events")?
+    require(lines[0] == "open asset silent100seconds.mp4", "wrong original asset")?
+    let before = seek_field(lines[1], "setPositionMs=30000 duration=100000 before=", "original request")?
+    require(count(before, "prior position")? < 30000, "prior position must precede 30000")?
+    require(lines[2] == "onSeekPositionChanged=30000 restoreLiveEdge=false", "wrong original callback")?
+    require(lines[3] == "key=10 consumed=true", "original did not consume digit 3")?
+    let (initial, rendered) = seek_pair(lines[4], ("delay=0 position=", " rendered="), "initial sample")?
+    require(initial == 30000 && rendered > 0, "original did not land at 30000")?
+    let position = initial
+    let frames = rendered
+    let delays: Vec<u64> = [500, 1500, 3000]
+    for i in 0..delays.len() {
+        let delay = delays[i]
+        let (next, next_frames) = seek_pair(lines[5 + i], ("delay=$delay position=", " rendered="), "sample at $delay ms")?
+        let advances = if delay == 500 { next >= position && next_frames >= frames } else { next > position && next_frames > frames }
+        require(advances && next < 40000, "wrong original playback progress at $delay ms")?
+        position = next
+        frames = next_frames
+    }
+}
+
+priv fn check_player_fire_seek(raw: str) fails { Invalid } {
+    let lines = fire_seek_lines(raw)
+    let suppressed: u64 = 50
+    require(lines.len() == 14 + suppressed + 3, "wrong Media28 event count")?
+    let (offset, size) = seek_pair(lines[4], ("asset offset=", " bytes="), "Media28 asset")?
+    let max = std.i64.MAX.to_u64()
+    require(offset <= max && size > 0 && size <= max - offset, "invalid Media28 asset range")?
+    let setup = [
+        "key=10 action=0 previous=1 enabled=true forward=true",
+        "available=true",
+        "read=100000",
+        "read=100000",
+        "asset offset=$offset bytes=$size",
+        "seek_us=30000000 sync_us=25000000",
+        "trial=pending",
+        "set=30000 ok=1",
+        "notify=30000 restore_live_edge=false",
+        "feedback=30000 text=0:30",
+        "handled=true requested=30000 applied=true",
+        "finish code=10 action=0 consumed=1",
+    ]
+    for i in 0..setup.len() {
+        require(lines[i] == setup[i], "expected ${setup[i]}")?
+    }
+    let next = setup.len()
+    let saw_key_up = false
+    for frame in 0..=suppressed {
+        if lines[next] == "key=10 action=1 previous=0 enabled=true forward=false" {
+            require(!saw_key_up && lines[next + 1] == "finish code=10 action=1 consumed=0",
+                "invalid Media28 key-up pair")?
+            saw_key_up = true
+            next += 2
+        }
+        if frame == suppressed { break }
+        let pts = 25000000 + frame * 100000
+        require(lines[next] == "output_us=$pts target_us=30000000 render=false ok=1",
+            "expected suppressed Media28 output at $pts us")?
+        next += 1
+    }
+    require(saw_key_up, "missing Media28 key-up pair")?
+    let first = next
+    let (requested, dispatch) = seek_pair(lines[first],
+        ("output_us=30000000 target_us=30000000 render=true ok=1 requested_ns=", " dispatch_ns="), "first Media28 submission")?
+    require(requested > 0 && requested <= max && dispatch > 0 && dispatch <= max, "invalid Media28 submission clock")?
+    let delta = dispatch.to_i64() - requested.to_i64()
+    require(delta >= -20000000, "early Media28 submission")?
+    require(delta <= 16666667, "late Media28 submission")?
+    require(lines[first + 1] == "first_us=30000000 expected_us=30000000 exact=true planted_plus_frame=false",
+        "wrong first Media28 PTS")?
+    require(lines[first + 2] == "trial=exact_output", "missing Media28 exact output verdict")?
+}
+
+priv fn replay_fire_seek(dir: str) -> str needs { std.sys.Fs } fails { Invalid } {
+    check_original_fire_seek(read_saved(dir, "original.raw")?) catch {
+        Invalid { reason } => fail Invalid { reason: "original.raw: $reason" },
+    }
+    check_player_fire_seek(read_saved(dir, "player.raw")?) catch {
+        Invalid { reason } => fail Invalid { reason: "player.raw: $reason" },
+    }
+    "digit=3 consumed request_ms=30000 original=advancing player=50-suppressed first_us=30000000"
+}
