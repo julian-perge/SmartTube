@@ -1,4 +1,5 @@
 scenario	variant	abi	api	reference	observed	reason	evidence
+Distinct non-ASCII audio codec names that affect rank	Offline audio comparison	host	JVM	Java ranks the pair using the default locale	Blood reports UnsupportedAudioCodec	Simple lowercase cannot reproduce contextual casing	plan.md#audio-track-comparisons
 Distinct video IDs tied with no left codec	Offline video comparison	host	JVM	Java throws NullPointerException	Blood returns MissingLeftVideoCodec	The Java bitrate check calls equals on the missing codec name	plan.md#video-track-comparisons
 Object or array in a title string field	Offline search conversion	host	JVM	Gson rejected the response	The selector could return another title or no title	The selector receives parsed values and cannot reject the response	plan.md#search-titles
 Oversized number in a title	Offline search conversion	host	JVM	Gson rejected 1024 consecutive nines	The Blood parser retained the token	The two number scanners accept different inputs	plan.md#search-titles

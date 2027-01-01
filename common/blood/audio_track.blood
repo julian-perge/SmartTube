@@ -12,6 +12,9 @@ pub struct AudioFormat {
 @derive(Copy)
 pub enum AudioBounds { Outside, Exact, Within }
 
+@derive(Copy)
+pub struct UnsupportedAudioCodec {}
+
 priv fn audio_is_drc(format: AudioFormat) -> bool {
     format.drc || (format.id is .Some(id) && id.ends_with("drc"))
 }
@@ -27,9 +30,14 @@ priv fn audio_bitrate_at_most(candidate: i32, target: i32) -> bool {
     difference == std.i32.MIN || std.i32.abs(difference) < target / 100 * 7
 }
 
-priv fn audio_codec_equals(left: AudioFormat, right: AudioFormat, locale: VideoCodecLocale) -> bool {
+priv fn audio_codec_equals(left: AudioFormat, right: AudioFormat,
+    locale: VideoCodecLocale) -> bool fails { UnsupportedAudioCodec } {
     let .Some(left_codec) = left.codec else { return false }
     let .Some(right_codec) = right.codec else { return false }
+    if left_codec == right_codec { return true }
+    if !std.text.is_ascii(left_codec) || !std.text.is_ascii(right_codec) {
+        fail UnsupportedAudioCodec {}
+    }
     video_short_codec(left_codec, locale) == video_short_codec(right_codec, locale)
 }
 
@@ -45,14 +53,17 @@ pub fn audio_bounds(target: Option<AudioFormat>, candidate: Option<AudioFormat>)
 }
 
 pub fn compare_audio(left: Option<AudioFormat>, right: Option<AudioFormat>,
-    locale: VideoCodecLocale) -> i32 {
+    locale: VideoCodecLocale) -> i32 fails { UnsupportedAudioCodec } {
     let .Some(a) = left else { return -1 }
     let .Some(b) = right else { return 1 }
-    let same_codec = audio_codec_equals(a, b, locale)
-    if a.id.is_none() && a.language.is_none() && a.bitrate == -1 && same_codec { return 0 }
 
     let same_flags = audio_is_drc(a) == audio_is_drc(b) && audio_is_vb(a) == audio_is_vb(b)
-    if a.id == b.id && same_flags { return 1 }
-    if !same_codec || !same_flags || audio_bitrate_at_most(b.bitrate, a.bitrate) { return 0 }
-    -1
+    if a.id == b.id && same_flags {
+        if a.id.is_none() && a.language.is_none() && a.bitrate == -1 && audio_codec_equals(a, b, locale)? {
+            return 0
+        }
+        return 1
+    }
+    if !same_flags || audio_bitrate_at_most(b.bitrate, a.bitrate) { return 0 }
+    if audio_codec_equals(a, b, locale)? { -1 } else { 0 }
 }

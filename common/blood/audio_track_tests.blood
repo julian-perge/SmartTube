@@ -14,13 +14,13 @@ test "audio missing formats and exact IDs take precedence" {
     assert audio_bounds(.None, .None) is .Outside
     assert audio_bounds(.None, left) is .Outside
     assert audio_bounds(left, .None) is .Within
-    assert compare_audio(.None, .None, .Default) == -1
-    assert compare_audio(.None, left, .Default) == -1
-    assert compare_audio(left, .None, .Default) == 1
+    assert compare_audio(.None, .None, .Default)? == -1
+    assert compare_audio(.None, left, .Default)? == -1
+    assert compare_audio(left, .None, .Default)? == 1
 
     let same_id = audio_case(.Some("a"), .Some("fr"), .Some("ac-3"), 500000, false, false)
     assert audio_bounds(left, same_id) is .Exact
-    assert compare_audio(left, same_id, .Default) == 1
+    assert compare_audio(left, same_id, .Default)? == 1
 }
 
 test "audio bitrate tolerance truncates before applying the strict seven percent edge" {
@@ -28,11 +28,11 @@ test "audio bitrate tolerance truncates before applying the strict seven percent
     for bitrate in [-1i32, 1, 100099, 107098] {
         let candidate = opus_case("b", bitrate)
         assert audio_bounds(left, candidate) is .Within
-        assert compare_audio(left, candidate, .Default) == 0
+        assert compare_audio(left, candidate, .Default)? == 0
     }
     let at_edge = opus_case("b", 107099)
     assert audio_bounds(left, at_edge) is .Outside
-    assert compare_audio(left, at_edge, .Default) == -1
+    assert compare_audio(left, at_edge, .Default)? == -1
     let tiny = opus_case("a", 99)
     assert audio_bounds(tiny, opus_case("b", 99)) is .Within
     assert audio_bounds(tiny, opus_case("b", 100)) is .Outside
@@ -40,7 +40,7 @@ test "audio bitrate tolerance truncates before applying the strict seven percent
     let wrapped = opus_case("a", std.i32.MIN)
     let zero = opus_case("b", 0)
     assert audio_bounds(wrapped, zero) is .Within
-    assert compare_audio(wrapped, zero, .Default) == 0
+    assert compare_audio(wrapped, zero, .Default)? == 0
 }
 
 test "audio unknown bitrate applies a bounds cap and preset language controls comparison" {
@@ -48,17 +48,17 @@ test "audio unknown bitrate applies a bounds cap and preset language controls co
     for bitrate in [-1i32, 300000] {
         let candidate = audio_case(.Some("b"), .Some("fr"), .Some("ac-3"), bitrate, false, false)
         assert audio_bounds(preset, candidate) is .Within
-        assert compare_audio(preset, candidate, .Default) == 0
+        assert compare_audio(preset, candidate, .Default)? == 0
     }
     let over_cap = audio_case(.Some("b"), .Some("fr"), .Some("ac-3"), 300001, false, false)
     assert audio_bounds(preset, over_cap) is .Outside
-    assert compare_audio(preset, over_cap, .Default) == 0
+    assert compare_audio(preset, over_cap, .Default)? == 0
     let null_id = audio_case(.None, .Some("fr"), .Some("ac-3"), 300001, false, false)
     assert audio_bounds(preset, null_id) is .Exact
-    assert compare_audio(preset, null_id, .Default) == 0
+    assert compare_audio(preset, null_id, .Default)? == 0
     for language in ["en", ""] {
         let named_language = audio_case(.None, .Some(language.clone()), .Some("ac-3"), -1, false, false)
-        assert compare_audio(named_language, null_id, .Default) == 1
+        assert compare_audio(named_language, null_id, .Default)? == 1
     }
 }
 
@@ -69,9 +69,9 @@ test "audio pair outcomes ignore language equality" {
         let below = audio_case(.Some("b"), language.clone(), .Some("OPUS"), 106999, false, false)
         let edge = audio_case(.Some("b"), language.clone(), .Some("OPUS"), 107000, false, false)
         assert audio_bounds(left, below) is .Within
-        assert compare_audio(left, below, .Default) == 0
+        assert compare_audio(left, below, .Default)? == 0
         assert audio_bounds(left, edge) is .Outside
-        assert compare_audio(left, edge, .Default) == -1
+        assert compare_audio(left, edge, .Default)? == -1
     }
 }
 
@@ -81,11 +81,11 @@ test "audio effective flags combine explicit booleans and case sensitive termina
     let explicit_drc = audio_case(.Some("a"), .Some("en"), .Some("opus"), 100000, true, false)
     assert audio_bounds(ordinary, explicit_vb) is .Outside
     assert audio_bounds(explicit_vb, ordinary) is .Exact
-    assert compare_audio(ordinary, explicit_vb, .Default) == 0
+    assert compare_audio(ordinary, explicit_vb, .Default)? == 0
     assert audio_bounds(ordinary, explicit_drc) is .Exact
-    assert compare_audio(ordinary, explicit_drc, .Default) == 0
-    assert compare_audio(explicit_drc, explicit_drc, .Default) == 1
-    assert compare_audio(explicit_vb, explicit_vb, .Default) == 1
+    assert compare_audio(ordinary, explicit_drc, .Default)? == 0
+    assert compare_audio(explicit_drc, explicit_drc, .Default)? == 1
+    assert compare_audio(explicit_vb, explicit_vb, .Default)? == 1
 
     for (id, drc, vb) in [("bvb", false, true), ("bdrc", true, false), ("b-vb-drc", true, false),
         ("b-drc-vb", false, true), ("bVB", false, false), ("bDRC", false, false)] {
@@ -93,14 +93,14 @@ test "audio effective flags combine explicit booleans and case sensitive termina
         let explicit = audio_case(.Some("a"), .None, .Some("opus"), 100000, drc, vb)
         let same_id = audio_case(.Some(id.clone()), .None, .Some("opus"), 100000, drc, vb)
         assert (audio_bounds(ordinary, opus_case(id, 90000)) is .Outside) == vb
-        assert compare_audio(explicit, suffix, .Default) == -1
-        assert compare_audio(same_id, suffix, .Default) == 1
+        assert compare_audio(explicit, suffix, .Default)? == -1
+        assert compare_audio(same_id, suffix, .Default)? == 1
     }
     let stacked = audio_case(.Some("b-vb-drc"), .None, .Some("opus"), 90000, false, true)
     assert audio_bounds(ordinary, stacked) is .Outside
     let both = audio_case(.Some("a"), .None, .Some("opus"), 80000, true, true)
     assert audio_bounds(both, stacked) is .Outside
-    assert compare_audio(both, stacked, .Default) == -1
+    assert compare_audio(both, stacked, .Default)? == -1
 }
 
 test "audio compares shortened codecs using the shared locale" {
@@ -108,15 +108,69 @@ test "audio compares shortened codecs using the shared locale" {
         ("opus", "OPUS", -1), ("opus", "opus.1", 0), ("opus", "ac-3", 0)] {
         let left = audio_case(.Some("a"), .None, .Some(left_codec.clone()), 100000, false, false)
         let right = audio_case(.Some("b"), .None, .Some(right_codec.clone()), 107000, false, false)
-        assert compare_audio(left, right, .Default) == expected
+        assert compare_audio(left, right, .Default)? == expected
     }
     let missing = audio_case(.Some("a"), .None, .None, 100000, false, false)
     let other_missing = audio_case(.Some("b"), .None, .None, 107000, false, false)
-    assert compare_audio(missing, other_missing, .Default) == 0
-    assert compare_audio(missing, missing, .Default) == 1
+    assert compare_audio(missing, other_missing, .Default)? == 0
+    assert compare_audio(missing, missing, .Default)? == 1
     let upper = audio_case(.Some("a"), .None, .Some("VORBIS"), 100000, false, false)
     let mixed = audio_case(.Some("b"), .None, .Some("VoRbiS.1"), 107000, false, false)
-    assert compare_audio(upper, mixed, .Default) == -1
-    assert compare_audio(upper, mixed, .Turkish) == 0
-    assert compare_audio(upper, mixed, .Azerbaijani) == 0
+    assert compare_audio(upper, mixed, .Default)? == -1
+    assert compare_audio(upper, mixed, .Turkish)? == 0
+    assert compare_audio(upper, mixed, .Azerbaijani)? == 0
+}
+
+test "audio defers non-ASCII codec ranking at the bitrate edge" {
+    for locale in [VideoCodecLocale.Default, .Turkish, .Azerbaijani] {
+        for (first, second) in [("VORBİS", "vorbis.1"), ("XÄ", "xä")] {
+            for (left_codec, right_codec) in [(first.clone(), second.clone()), (second.clone(), first.clone())] {
+                let left = audio_case(.Some("a"), .None, .Some(left_codec.clone()), 100000, false, false)
+                let right = audio_case(.Some("b"), .None, .Some(right_codec.clone()), 107000, false, false)
+                let unsupported = compare_audio(left, right, locale) catch {
+                    UnsupportedAudioCodec {} => 2
+                }
+                assert unsupported == 2
+                assert compare_audio(right, left, locale)? == 0
+                assert audio_bounds(left, right) is .Outside
+                assert audio_bounds(right, left) is .Within
+            }
+        }
+
+        for (first, second, expected) in [("VORBIS", "vorbis.1", if locale is .Default { -1i32 } else { 0 }),
+            ("X", "x", -1), ("XÄ", "XÄ", -1)] {
+            for (left_codec, right_codec) in [(first.clone(), second.clone()), (second.clone(), first.clone())] {
+                let left = audio_case(.Some("a"), .None, .Some(left_codec.clone()), 100000, false, false)
+                let right = audio_case(.Some("b"), .None, .Some(right_codec.clone()), 107000, false, false)
+                assert compare_audio(left, right, locale)? == expected
+                assert compare_audio(right, left, locale)? == 0
+            }
+        }
+    }
+}
+
+test "audio only needs codec casing when it can change rank" {
+    let left = audio_case(.Some("a"), .None, .Some("XÄ"), 100000, false, false)
+    let same_id = audio_case(.Some("a"), .None, .Some("xä"), 107000, false, false)
+    let different_flags = audio_case(.Some("b"), .None, .Some("xä"), 107000, true, false)
+    let missing_codec = audio_case(.Some("b"), .None, .None, 107000, false, false)
+    let below = audio_case(.Some("b"), .None, .Some("xä"), 106999, false, false)
+    let preset = audio_case(.None, .None, .Some("XÄ"), -1, false, false)
+    let null_id = audio_case(.None, .Some("en"), .Some("xä"), 107000, false, false)
+
+    for locale in [VideoCodecLocale.Default, .Turkish, .Azerbaijani] {
+        assert compare_audio(.None, left, locale)? == -1
+        assert compare_audio(left, .None, locale)? == 1
+        assert compare_audio(left, same_id, locale)? == 1
+        assert compare_audio(same_id, left, locale)? == 1
+        assert compare_audio(left, different_flags, locale)? == 0
+        assert compare_audio(left, missing_codec, locale)? == 0
+        assert compare_audio(left, below, locale)? == 0
+        assert compare_audio(preset, left, locale)? == 0
+        assert compare_audio(null_id, preset, locale)? == 1
+        let unsupported = compare_audio(preset, null_id, locale) catch {
+            UnsupportedAudioCodec {} => 2
+        }
+        assert unsupported == 2
+    }
 }

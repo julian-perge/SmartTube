@@ -194,6 +194,8 @@ Pass the saved choice first to [audio_bounds](../common/blood/audio_track.blood)
 
 For different IDs and a target of 100,000 bits per second, the original accepts 106,999 and rejects 107,000. It divides the target by 100 before multiplying by seven. With an unknown target bitrate the ceiling is 300,000 inclusive. Channel count does not decide this comparison.
 
+If a ranking depends on comparing distinct codec names and either contains non-ASCII text, compare_audio reports UnsupportedAudioCodec. Pass that comparison to the original player. Its lowercase conversion depends on the locale and surrounding characters. Preserve the raw names for that call.
+
 Use compare_audio separately to compare a candidate with the current winner. Keep the locale used for short codec names. The manager still handles language filtering and group fallback. In the original, fallback can select a voice boost track that failed the bounds check. Keep the original player in use. Removing both audio_track files undoes the offline comparison.
 
 ## Video track comparisons
