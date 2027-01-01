@@ -134,6 +134,15 @@ An unchanged event keeps its identity and any character payload. A replacement c
 
 Keep preference loading, callbacks and Android dispatch in the original activities. Removing the two remote_keys files removes only the offline comparison.
 
+## Fire TV seek replay
+
+Run `tv replay-fire-seek DIR` from a native build of `tools/tv`. Keep the logs private. Use the same 100-second silent AVC asset in both apps. Verify the asset hashes separately. The command reads two files with one message per line, without log prefixes.
+
+* Save the eight original debug fixture records in `original.raw`, from opening `silent100seconds.mp4` through the 3,000 ms sample. Press 3 before playback reaches 30 seconds.
+* Save one uninterrupted Media28 sequence in `player.raw`, from the enabled key 10 down through `trial=exact_output`. Use the clip with the preceding sync sample at 25 seconds and 10 frames per second.
+
+Both players must consume 3 and request 30,000 ms. Check the callback, original position and frame advance, all 50 suppressed outputs and the first submitted frame at 30 seconds. Reject a dispatch more than 16,666,667 ns late. The logs cannot establish which frame the original displayed first or when the panel showed either picture.
+
 ## Number keys
 
 [PlayerData.restoreState](../common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerData.java#L782) reads `video_player_data` for the selected profile. Pass that record to [`enabled_from_player_data`](../common/blood/lib.blood) and use the result as the handler's `enabled` argument. Pass an empty string for a missing record. Field 43 is zero-based. Java splits on `%OB%` and drops trailing empty fields. A missing field enables seeking. An empty field followed by a nonempty one disables it. A present value must equal `true` ignoring case, with no whitespace trimming.
