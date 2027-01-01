@@ -1,0 +1,92 @@
+namespace number_seek
+
+@derive(Copy)
+pub struct PlayEndContext {
+    pub has_player: bool
+    pub has_video: bool
+    pub actions_running: bool
+    pub embed_player: bool
+    pub dialog_shown: bool
+    pub dialog_overlay: bool
+    pub suggestions_shown: bool
+    pub has_playlist: bool
+    pub belongs_to_channel_uploads: bool
+    pub belongs_to_channel: bool
+    pub group_index: Option<i32>
+    pub has_next_playlist: bool
+    pub has_queue_next: bool
+    pub queue_respects_playback_mode: bool
+    pub sdk_int: i32
+    pub duration_ms: i64
+}
+
+@derive(Copy, std.Eq)
+pub enum PlayEndCommand {
+    DeferUntilDialogFinish
+    LoadNext
+    PreviousClicked
+    RestartEngine
+    SetPositionMs(i64)
+    CloseDialog
+    FinishReally
+    SetPlayWhenReady(bool)
+    ShowSuggestions(bool)
+    UnknownMode(i32)
+}
+
+pub fn on_play_end(playback_mode: i32, context: PlayEndContext) -> Vec<PlayEndCommand> {
+    if !context.has_player { return [] }
+    if context.dialog_shown && !context.dialog_overlay && playback_mode != PLAYBACK_MODE_ONE {
+        return [.DeferUntilDialogFinish]
+    }
+    apply_play_end_mode(playback_mode, context)
+}
+
+pub fn on_play_end_dialog_finish(playback_mode: i32, position_ms: i64, context: PlayEndContext) -> Vec<PlayEndCommand> {
+    if !context.has_player || position_ms < context.duration_ms { return [] }
+    apply_play_end_mode(playback_mode, context)
+}
+
+priv fn apply_play_end_mode(playback_mode: i32, context: PlayEndContext) -> Vec<PlayEndCommand> {
+    if !context.has_player || !context.has_video || context.actions_running { return [] }
+    let mode = if context.embed_player { PLAYBACK_MODE_CLOSE } else { playback_mode }
+    let queue_overrides = context.has_queue_next && !context.queue_respects_playback_mode
+
+    match mode {
+        PLAYBACK_MODE_REVERSE_LIST => {
+            if context.has_playlist || context.belongs_to_channel_uploads || context.belongs_to_channel {
+                let .Some(index) = context.group_index else { return [] }
+                if index == 0 { [] } else { [.PreviousClicked] }
+            } else {
+                [.LoadNext]
+            }
+        }
+        PLAYBACK_MODE_ALL | PLAYBACK_MODE_SHUFFLE => [.LoadNext]
+        PLAYBACK_MODE_ONE => {
+            if context.sdk_int <= 19 { [.RestartEngine] } else { [.SetPositionMs(0)] }
+        }
+        PLAYBACK_MODE_CLOSE => {
+            if queue_overrides { return [.LoadNext] }
+            if !context.suggestions_shown && (!context.dialog_shown || context.dialog_overlay) {
+                [.CloseDialog, .FinishReally]
+            } else {
+                []
+            }
+        }
+        PLAYBACK_MODE_PAUSE => {
+            if queue_overrides { [.LoadNext] } else { stop_play_end(context.duration_ms) }
+        }
+        PLAYBACK_MODE_LIST => {
+            if context.has_next_playlist || context.has_queue_next {
+                [.LoadNext]
+            } else {
+                stop_play_end(context.duration_ms)
+            }
+        }
+        _ => [.UnknownMode(mode)]
+    }
+}
+
+priv fn stop_play_end(duration_ms: i64) -> Vec<PlayEndCommand> {
+    [.SetPositionMs(duration_ms), .SetPlayWhenReady(false), .ShowSuggestions(true)]
+}

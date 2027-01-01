@@ -159,6 +159,12 @@ Run `tv replay-fire-seek DIR` from a native build of `tools/tv`. Keep the logs p
 
 Both players must consume 3 and request 30,000 ms. Check the callback, original position and frame advance, all 50 suppressed outputs and the first submitted frame at 30 seconds. The two key-up records must stay together. They can occur before, during or after preroll, before the first visible submission. Reject a dispatch more than 20,000,000 ns early or 16,666,667 ns late. The logs cannot establish which frame the original displayed first or when the panel showed either picture.
 
+## Playback end
+
+[Playback end](../common/blood/play_end.blood) returns ordered commands for the caller to execute. Resolve the mode when playback ends. If a dialog defers the action, read the current mode, position and player state again when the dialog closes. A seek back before the end cancels the deferred action.
+
+A queued item can override Close or Pause. On the Fire TV Stick, One seeks to zero. Stopping seeks to the duration, pauses playback and shows suggestions in that order.
+
 ## Repeat mode
 
 [Repeat mode](../common/blood/repeat_mode.blood) advances from the button state. The caller saves the new mode before updating the button. Close and unrecognized button states cycle to All. A missing player suppresses the update.
