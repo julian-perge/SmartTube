@@ -1,0 +1,145 @@
+namespace number_seek
+
+priv fn replay_format(symbol: str) -> Option<VideoFormat> {
+    if symbol == "Z" { return .None }
+    let id = match symbol {
+        "O" | "S" | "X" | "Q" | "L" | "Y" | "x" => "137",
+        "A" => "136", "C" => "138", "a" => "134", "B" => "135", "b" => "133",
+        "V" => "248", "v" => "247", "i" => "407", "F" => "302", "G" => "303",
+        "J" => "305", "K" => "304", "H" => "335", "N" => "399", "U" => "400",
+        "D" => "401", "W" => "402", "s" => "408", "M" => "403", "4" => "405",
+        "5" => "406", "?" => "404", "P" | "R" | "E" => "",
+        _ => { assert false; "" },
+    }
+    let codec: Option<str> = match symbol {
+        "O" | "S" | "X" | "Q" | "L" | "Y" | "A" | "C" | "a" => .Some("avc1"),
+        "B" | "b" => .Some("avc3"),
+        "N" | "U" | "D" | "W" | "s" => .Some("av01"),
+        "i" => .Some("vp09"),
+        "R" => .Some("vp9.2"),
+        "?" => .None,
+        _ => .Some("vp9"),
+    }
+    let (width, height): (i32, i32) = match symbol {
+        "L" | "Y" | "a" | "b" | "v" | "F" => (1280i32, 720i32),
+        "D" => (608, 1080), "s" => (1080, 1080), "M" => (-1, -1),
+        "4" => (1920, 754), "5" => (1920, 755), _ => (1920, 1080),
+    }
+    let fps: f32 = match symbol { "x" | "F" | "G" => 60.0, "M" => -1.0, _ => 30.0 }
+    let bitrate: i32 = match symbol {
+        "X" | "Y" | "B" => 4000001, "Q" => 3999999, "J" => 120000000, "K" => 120000001,
+        "S" | "P" | "R" | "E" | "M" => -1, _ => 4000000,
+    }
+    .Some(VideoFormat {
+        id: if symbol == "P" || symbol == "R" { .None } else { .Some(id) },
+        width, height, fps, codec, bitrate,
+    })
+}
+
+priv fn replay_groups(input: str, selected: i32) -> (Vec<Option<Vec<VideoSlot>>>, Option<VideoMatch>) {
+    let groups: Vec<Option<Vec<VideoSlot>>> = []
+    let expected: Option<VideoMatch> = .None
+    if input == "0" { return (groups, expected) }
+    let slot = 0i32
+    for source in input.split("/") {
+        if source == "_" {
+            groups.push(.None)
+            continue
+        }
+        let group: Vec<VideoSlot> = []
+        if source != "-" {
+            for track_index in 0..source.len() {
+                let symbol = source[track_index..track_index + 1]
+                if slot == selected {
+                    expected = .Some(VideoMatch { group_index: groups.len(), track_index })
+                }
+                slot += 1
+                group.push(if symbol == "." { .Hole } else { .Track(replay_format(symbol)) })
+            }
+        }
+        groups.push(.Some(move group))
+    }
+    assert selected < 0 || expected.is_some()
+    (groups, expected)
+}
+
+test "video match replays ordered Java selector outcomes" {
+    let cases: u64 = 0
+    for (origin, flags, first, second, third, empty) in [
+        ("O", "",
+            "a/v av a/V V/a Va a/Va OV OX VY VH Dv vD AV xO BA A/a A/aV A/Va ? v? ?v OO O/O a/Vi A/V Va/a a/.V s vH V/H",
+            "v/a va aV XO XX XL LX LY YL YV vG .O Mv CC VA aB a/x LV LO AB a/A a/BV A/A aG .V/.a ?A ?/A V/V a/A/V a/AV a/XV a/xV A/X aa iV vF V/A aV/a",
+            "a/VO a/VA a/V/A V/a/A a/V/O a/Vx a/VOO", "- _/-/. ./. 0"),
+        ("O", "A", "av aV a/V", "va", "", ""),
+        ("S", "", "OV SO a/x a/V", "VO OX XO OL LO OQ QO OS aV", "", ""),
+        ("N", "", "VA UV BA vA Av Ab A/b V/A", "AV VU AB bA b/A A/V", "", ""),
+        ("N", "A", "AV Av A/V", "VA vA V/A", "", ""),
+        ("P", "", "vF vG VH vM M vL", "vK Mv iV Vi", "vGJ", ""),
+        ("P", "T", "vG vK", "vF vJ aF", "", ""),
+        ("P", "AT", "aF", "", "", ""),
+        ("E", "", "", "vF", "", ""),
+        ("H", "", "HV", "VH", "", ""),
+        ("R", "", "HV", "VH V/H vH", "", ""),
+        ("a", "", "GV VG vF DV", "_/./VG", "", "./_ _"),
+        ("Z", "", "", "", "", "AV"),
+        ("O", "F", "Wv", "Dv sW", "", "D s"),
+        ("a", "F", "", "DV", ".D/V", ""),
+        ("D", "F", "", "D/V", "", ""),
+        ("D", "", "D/V", "", "", ""),
+        ("4", "", "vF", "", "", ""),
+        ("5", "", "", "vF", "", ""),
+    ] {
+        let target = replay_format(origin)
+        let preferences = VideoPreferences {
+            alternate_presets: flags.contains("T"), prefer_avc_over_vp9: flags.contains("A"),
+        }
+        for (index, inputs) in [(0i32, first.clone()), (1, second.clone()), (2, third.clone()), (-1, empty.clone())] {
+            for input in std.text.split_whitespace(inputs) {
+                let (groups, expected) = replay_groups(input, index)
+                let found = find_video_match(target, groups, preferences, .Default, flags.contains("F"))?
+                assert found == expected
+                cases += 1
+            }
+        }
+    }
+    assert cases == 159
+}
+
+test "video match preserves Java null codec failures" {
+    let target = replay_format("O")
+    let preferences = VideoPreferences { alternate_presets: false, prefer_avc_over_vp9: false }
+    for input in ["A?", "A/?", "A?/V"] {
+        let (groups, _) = replay_groups(input, -1)
+        let result: Result<Option<VideoMatch>, MissingLeftVideoCodec> =
+            try find_video_match(target, groups, preferences, .Default, false)
+        assert result is .Err(_)
+    }
+}
+
+test "video match keeps formatless tracks and null slots distinct" {
+    let target = replay_format("a")
+    let preferences = VideoPreferences { alternate_presets: true, prefer_avc_over_vp9: false }
+    for (input, selected) in [("_/.Z/V", 1i32), ("_/./V", 1), ("Z/v", 1)] {
+        let (groups, expected) = replay_groups(input, selected)
+        assert find_video_match(target, groups, preferences, .Default, false)? == expected
+    }
+}
+
+test "video match applies the supplied codec locale to group restoration" {
+    let preferences = VideoPreferences { alternate_presets: false, prefer_avc_over_vp9: false }
+    let target: Option<VideoFormat> = .Some(VideoFormat {
+        id: .Some("target"), width: 1920, height: 1080, fps: 30.0, codec: .Some("I"), bitrate: 0,
+    })
+    let groups: Vec<Option<Vec<VideoSlot>>> = [
+        .Some([.Track(.Some(VideoFormat {
+            id: .Some("lower"), width: 1280, height: 720, fps: 30.0, codec: .Some("i"), bitrate: 1,
+        }))]),
+        .Some([.Track(replay_format("A"))]),
+    ]
+    assert find_video_match(target, groups, preferences, .Default, false)? ==
+        .Some(VideoMatch { group_index: 0, track_index: 0 })
+    for locale in [VideoCodecLocale.Turkish, .Azerbaijani] {
+        assert find_video_match(target, groups, preferences, locale, false)? ==
+            .Some(VideoMatch { group_index: 1, track_index: 0 })
+    }
+}
