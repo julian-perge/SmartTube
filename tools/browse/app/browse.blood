@@ -1,0 +1,158 @@
+namespace browse
+
+priv const DEFAULT_TOKEN: u32 = 2660
+priv const HANDLED: u32 = 1 << 16
+priv const FINISH: u32 = 1 << 17
+priv const REDRAW: u32 = 1 << 18
+priv const DARK_RED: i32 = -65536
+priv const BLACK: i32 = -16777216
+
+priv fn fixture_rows() -> Vec<number_seek.BrowseFocusRow> {
+    [
+        number_seek.BrowseFocusRow { id: 10, cards: [100, 101], first_card_entry: true },
+        number_seek.BrowseFocusRow { id: 20, cards: [102, 103], first_card_entry: true },
+    ]
+}
+
+priv fn focus_token(row_id: u64, card_id: u64) -> u32 {
+    (row_id * 256 + card_id).to_u32()
+}
+
+priv fn find_focus(rows: [number_seek.BrowseFocusRow], token: u32) -> Option<number_seek.BrowseFocus> {
+    for row in 0..rows.len() {
+        let entry = rows[row]
+        for column in 0..entry.cards.len() {
+            let card_id = entry.cards[column]
+            if focus_token(entry.id, card_id) == token {
+                return .Some(number_seek.BrowseFocus { row: row, column: column, row_id: entry.id, card_id: card_id })
+            }
+        }
+    }
+    .None
+}
+
+priv fn metrics(title: i32, content: i32) -> number_seek.BrowseCardMetrics {
+    number_seek.BrowseCardMetrics {
+        width_px: 1920, height_px: 1080, dpi: 320,
+        title_height: title, content_height: content, clip_height: 41,
+    }
+}
+
+priv fn binding(id: u64, m: number_seek.BrowseCardMetrics) -> number_seek.BrowsePairCardInput {
+    number_seek.BrowsePairCardInput {
+        id: id, metrics: m,
+        overlay: number_seek.CardOverlayInput {
+            percent_watched: match id { 100 => 32.5, 103 => 80.0, _ => 0.0 },
+            has_new_content: id == 101, is_live: id == 102, is_shorts: false,
+            is_upcoming: false, custom_badge: .None, preview_mode: 0,
+        },
+        views: number_seek.CardOverlayViews { badge_enabled: true, has_badge: true, has_progress: true },
+    }
+}
+
+priv fn settle(rows: [number_seek.BrowseFocusRow], focus: number_seek.BrowseFocus,
+    direction: Option<number_seek.BrowseDirection>, first: number_seek.BrowseCardMetrics,
+    second: number_seek.BrowseCardMetrics) -> Option<number_seek.BrowsePairFrame> {
+    let bindings: Vec<number_seek.BrowsePairRowInput> = []
+    for row in rows {
+        bindings.push(number_seek.BrowsePairRowInput {
+            id: row.id, cards: [binding(row.cards[0], first), binding(row.cards[1], second)],
+        })
+    }
+    let resources = number_seek.CardOverlayResources {
+        new_badge: "New", live_badge: "Live", uppercase_shorts: "SHORTS", dark_red: DARK_RED, black: BLACK,
+    }
+    (try number_seek.settled_browse_pair(rows, bindings, resources, .Some(focus), direction)).ok()
+}
+
+@export("grid_restore")
+pub fn grid_restore(saved: u32) -> u32 {
+    if find_focus(fixture_rows(), saved).is_some() { saved } else { DEFAULT_TOKEN }
+}
+
+@export("grid_step")
+pub fn grid_step(token: u32, action: u32, key: u32, repeat: u32, canceled: u32) -> u32 {
+    let rows = fixture_rows()
+    let saved = find_focus(rows, token)
+    let current = if saved.is_some() { token } else { DEFAULT_TOKEN }
+    if action > 1 { return current }
+    if key == 4 {
+        return current | HANDLED | (if action == 1 && canceled == 0 { FINISH } else { 0 })
+    }
+    let direction: number_seek.BrowseDirection = match key {
+        19 => .Up,
+        20 => .Down,
+        21 => .Left,
+        22 => .Right,
+        _ => return current,
+    }
+    let unchanged = current | HANDLED
+    if action == 1 || repeat != 0 || canceled != 0 { return unchanged }
+    let focus = if saved is .Some(value) { value } else {
+        let .Some(value) = find_focus(rows, DEFAULT_TOKEN) else { return unchanged }
+        value
+    }
+    let nominal = metrics(92, 72)
+    let .Some(frame) = settle(rows, focus, .Some(direction), nominal, nominal) else { return unchanged }
+    focus_token(frame.focus.row_id, frame.focus.card_id) | HANDLED | REDRAW
+}
+
+@export("valid_display")
+pub fn valid_display(width: i32, height: i32, dpi: i32) -> i32 {
+    if width == 1920 && height == 1080 && dpi == 320 { 1 } else { 0 }
+}
+
+@export("card_identity")
+pub fn card_identity(token: u32, column: u32) -> i32 {
+    let rows = fixture_rows()
+    let .Some(focus) = find_focus(rows, token) else { return -1 }
+    if column > 1 { return -1 }
+    rows[focus.row].cards[column.to_u64()].to_i32()
+}
+
+@export("view_field")
+pub fn view_field(token: u32, column: u32, title: i32, content: i32, field: u32) -> i32 {
+    let rows = fixture_rows()
+    let .Some(focus) = find_focus(rows, token) else { return -1 }
+    if column > 1 { return -1 }
+    let .Some(bounds) = number_seek.aftka_browse_card(metrics(title, content), column.to_i32(), false)
+        else { return -1 }
+    match field {
+        0 => bounds.card.left,
+        1 => bounds.card.top,
+        2 => (bounds.main_image.right - bounds.main_image.left) / 2,
+        3 => (bounds.main_image.bottom - bounds.main_image.top) / 2,
+        4 => if column.to_u64() == focus.column { std.f32.trunc(1.10 * 32768.0).to_i32() } else { 32768 },
+        5 => rows[focus.row].cards[column.to_u64()].to_i32(),
+        6 => bounds.card.bottom - bounds.card.top,
+        7 => bounds.card.right - bounds.card.left,
+        _ => -1,
+    }
+}
+
+priv fn pack_overlay(commands: [number_seek.CardOverlayCommand]) -> Option<u32> {
+    let packed: u32 = 0
+    for command in commands {
+        packed = packed | match command {
+            .SetProgress(value) if value > 0 && value <= 100 => value.to_u32(),
+            .ShowProgress(visible) => if visible { 1 << 8 } else { 0 },
+            .SetBadgeText(text) if text == "New" => 1 << 9,
+            .SetBadgeText(text) if text == "Live" => 1 << 10,
+            .ShowBadge(visible) => if visible { 1 << 11 } else { 0 },
+            .SetBadgeColor(color) if color == DARK_RED => 1 << 12,
+            .SetBadgeColor(color) if color == BLACK => 0,
+            _ => return .None,
+        }
+    }
+    .Some(packed)
+}
+
+@export("bind_pair")
+pub fn bind_pair(token: u32, a: i32, b: i32, c: i32, d: i32) -> u32 {
+    let rows = fixture_rows()
+    let .Some(focus) = find_focus(rows, token) else { return std.u32.MAX }
+    let .Some(frame) = settle(rows, focus, .None, metrics(a, b), metrics(c, d)) else { return std.u32.MAX }
+    let .Some(first) = pack_overlay(frame.first.commands) else { return std.u32.MAX }
+    let .Some(second) = pack_overlay(frame.second.commands) else { return std.u32.MAX }
+    first | (second << 16)
+}

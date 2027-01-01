@@ -1,0 +1,90 @@
+namespace browse
+
+test "all settled directions and saved selections" {
+    let steps: Vec<(u32, [u32; 4])> = [
+        (2660, [2660, 5222, 2660, 2661]),
+        (2661, [2661, 2661, 2660, 2661]),
+        (5222, [2660, 5222, 5222, 5223]),
+        (5223, [5223, 5223, 5222, 5223]),
+    ]
+    for (start, targets) in steps {
+        assert grid_restore(start) == start
+        for i in 0..4 {
+            let target = targets[i]
+            let expected = target | 0x10000 | (if target == start { 0 } else { 0x40000 })
+            assert grid_step(start, 0, 19 + i.to_u32(), 0, 0) == expected
+        }
+    }
+    let invalid_tokens: Vec<u32> = [0, 2662, 5220, 68196, std.u32.MAX]
+    for invalid in invalid_tokens {
+        assert grid_restore(invalid) == 2660
+    }
+    assert grid_step(0, 0, 22, 0, 0) == 0x50a65
+}
+
+test "remote up and down consumption and finish flags" {
+    let keys: Vec<u32> = [19, 20, 21, 22, 4]
+    for key in keys {
+        assert grid_step(2660, 0, key, 1, 0) == 0x10a64
+        assert grid_step(2660, 0, key, 0, 1) == 0x10a64
+        assert grid_step(2660, 1, key, 0, 1) == 0x10a64
+        assert grid_step(2660, 2, key, 0, 0) == 2660
+        let released: u32 = if key == 4 { 0x30a64 } else { 0x10a64 }
+        assert grid_step(2660, 1, key, 0, 0) == released
+    }
+    assert grid_step(2660, 0, 4, 0, 0) == 0x10a64
+    assert grid_step(2660, 1, 4, 2, 0) == 0x30a64
+    assert grid_step(2660, 0, 23, 0, 0) == 2660
+    assert grid_step(2660, 1, 23, 0, 0) == 2660
+}
+
+test "display profile and measured host fields" {
+    assert valid_display(1920, 1080, 320) == 1
+    assert valid_display(1919, 1080, 320) == 0
+    assert valid_display(1920, 1081, 320) == 0
+    assert valid_display(1920, 1080, 319) == 0
+    let pairs: Vec<(u32, i32, i32, u32)> = [
+        (2660, 100, 101, 0), (2661, 100, 101, 1), (5222, 102, 103, 0), (5223, 102, 103, 1),
+    ]
+    for (token, left, right, focused) in pairs {
+        for column in 0..2 {
+            let col = column.to_u32()
+            let id = if col == 0 { left } else { right }
+            let x: i32 = if col == 0 { 112 } else { 543 }
+            let zoom: i32 = if col == focused { 36044 } else { 32768 }
+            let expected: Vec<i32> = [x, 292, 200, 110, zoom, id, 419, 401]
+            assert card_identity(token, col) == id
+            for field in 0..8 {
+                assert view_field(token, col, 92, 72, field.to_u32()) == expected[field]
+                assert view_field(token, col, 91, 72, field.to_u32()) == -1
+                assert view_field(token, col, 92, 73, field.to_u32()) == -1
+            }
+        }
+    }
+    assert card_identity(0, 0) == -1
+    assert card_identity(2660, 2) == -1
+    assert view_field(0, 0, 92, 72, 5) == -1
+    assert view_field(2660, std.u32.MAX, 92, 72, 0) == -1
+    assert view_field(2660, 0, 92, 72, 8) == -1
+}
+
+test "both measured bindings are required for packed overlays" {
+    assert bind_pair(2660, 92, 72, 92, 72) == 0x1a000121
+    assert bind_pair(2661, 92, 72, 92, 72) == 0x1a000121
+    assert bind_pair(5222, 92, 72, 92, 72) == 0x01501c00
+    assert bind_pair(5223, 92, 72, 92, 72) == 0x01501c00
+    assert bind_pair(0, 92, 72, 92, 72) == std.u32.MAX
+    assert bind_pair(2660, 91, 72, 92, 72) == std.u32.MAX
+    assert bind_pair(2660, 92, 0, 92, 72) == std.u32.MAX
+    assert bind_pair(5222, 92, 72, 93, 72) == std.u32.MAX
+    assert bind_pair(5222, 92, 72, 92, -1) == std.u32.MAX
+}
+
+test "overlay encoder rejects commands outside the fixture format" {
+    let unsupported: Vec<number_seek.CardOverlayCommand> = [
+        .SetBadgeText("SHORTS"), .SetBadgeColor(0), .SetProgress(101), .SetPreview, .SetMute(false),
+    ]
+    for i in 0..unsupported.len() {
+        assert pack_overlay(unsupported.view_of()[i..i + 1]).is_none()
+    }
+}

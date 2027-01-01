@@ -1,0 +1,12 @@
+local.blood.browse28:layout/card = 0x7f010000
+local.blood.browse28:layout/screen = 0x7f010001
+local.blood.browse28:string/card_0 = 0x7f020000
+local.blood.browse28:string/card_1 = 0x7f020001
+local.blood.browse28:string/card_2 = 0x7f020002
+local.blood.browse28:string/card_3 = 0x7f020003
+local.blood.browse28:string/card_4 = 0x7f020004
+local.blood.browse28:string/card_5 = 0x7f020005
+local.blood.browse28:string/card_6 = 0x7f020006
+local.blood.browse28:string/card_7 = 0x7f020007
+local.blood.browse28:string/badge_new = 0x7f020008
+local.blood.browse28:string/badge_live = 0x7f020009
