@@ -1,0 +1,140 @@
+namespace sidx
+
+@derive(Copy, Eq)
+pub enum TimestampState {
+    Initializing
+    Timestamp
+    Advancing
+    NoTimestamp
+    Error
+}
+
+@derive(Copy, Eq)
+pub enum TimestampPoll {
+    NotDue
+    Missing
+    Updated
+    Stale
+}
+
+@derive(Copy)
+pub struct RawTimestamp {
+    pub frame_position: u32
+    pub nano_time: i64
+}
+
+@derive(Copy)
+pub struct TimestampPoller {
+    priv state: TimestampState
+    priv initialize_us: i64
+    priv last_poll_us: i64
+    priv initial_frames: i64
+    priv raw: RawTimestamp
+    priv frame_offset: i64
+    priv frames: i64
+}
+
+pub fn TimestampPoller.new(now_ns: i64) -> TimestampPoller {
+    TimestampPoller {
+        state: .Initializing
+        initialize_us: now_ns / 1000
+        last_poll_us: 0
+        initial_frames: -1
+        raw: RawTimestamp { frame_position: 0, nano_time: 0 }
+        frame_offset: 0
+        frames: 0
+    }
+}
+
+pub fn TimestampPoller.reset(mut poller: TimestampPoller, now_ns: i64) {
+    poller.state = .Initializing
+    poller.initialize_us = now_ns / 1000
+    poller.last_poll_us = 0
+    poller.initial_frames = -1
+}
+
+pub fn TimestampPoller.reject(mut poller: TimestampPoller) {
+    poller.state = .Error
+}
+
+pub fn TimestampPoller.accept(mut poller: TimestampPoller, reset_clock_ns: () -> i64) {
+    if poller.state == .Error {
+        poller.reset(reset_clock_ns())
+    }
+}
+
+pub fn TimestampPoller.state(poller: TimestampPoller) -> TimestampState {
+    poller.state
+}
+
+pub fn TimestampPoller.has_timestamp(poller: TimestampPoller) -> bool {
+    poller.state == .Timestamp || poller.state == .Advancing
+}
+
+pub fn TimestampPoller.is_advancing(poller: TimestampPoller) -> bool {
+    poller.state == .Advancing
+}
+
+pub fn TimestampPoller.timestamp_time_us(poller: TimestampPoller) -> i64 {
+    poller.raw.nano_time / 1000
+}
+
+pub fn TimestampPoller.timestamp_frames(poller: TimestampPoller) -> i64 {
+    poller.frames
+}
+
+pub fn TimestampPoller.sample_interval_us(poller: TimestampPoller) -> i64 {
+    match poller.state {
+        .Initializing | .Timestamp => 5000
+        .Advancing | .NoTimestamp => 10000000
+        .Error => 500000
+    }
+}
+
+pub fn TimestampPoller.poll_due(poller: TimestampPoller, now_us: i64, dolby_quirk: bool) -> bool fails { std.Overflow } {
+    dolby_quirk || now_us.checked_sub(poller.last_poll_us)? >= poller.sample_interval_us()
+}
+
+pub fn TimestampPoller.poll(mut poller: TimestampPoller, now_us: i64, dolby_quirk: bool, sample: Option<RawTimestamp>, reset_clock_ns: () -> i64) -> TimestampPoll fails { std.Overflow } {
+    if !poller.poll_due(now_us, dolby_quirk)? {
+        return .NotDue
+    }
+    if sample is .Some(raw) {
+        let offset = if poller.raw.frame_position > raw.frame_position {
+            poller.frame_offset.checked_add(4294967296)?
+        } else {
+            poller.frame_offset
+        }
+        let frames = offset.checked_add(raw.frame_position.to_i64())?
+        poller.frame_offset = offset
+        poller.frames = frames
+        poller.raw = raw
+        poller.last_poll_us = now_us
+        match poller.state {
+            .Initializing => {
+                if !dolby_quirk && poller.timestamp_time_us() < poller.initialize_us {
+                    return .Stale
+                }
+                poller.initial_frames = frames
+                poller.state = .Timestamp
+            }
+            .Timestamp => {
+                if frames > poller.initial_frames {
+                    poller.state = .Advancing
+                }
+            }
+            .NoTimestamp => poller.reset(reset_clock_ns())
+            _ => {}
+        }
+        return .Updated
+    }
+    let timed_out = poller.state == .Initializing && now_us.checked_sub(poller.initialize_us)? > 500000
+    poller.last_poll_us = now_us
+    if timed_out {
+        poller.state = .NoTimestamp
+    }
+    if poller.has_timestamp() {
+        poller.reset(reset_clock_ns())
+    }
+    .Missing
+}

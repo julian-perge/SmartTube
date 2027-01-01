@@ -341,6 +341,14 @@ The manager can restore the previous winner at a group boundary. Flattening grou
 
 Keep a missing left codec error separate from an empty selection. Android still builds the groups, checks the device, applies overrides and starts playback. Removing both video_match files leaves the pair comparisons available.
 
+## Audio timestamp polling
+
+Create one [TimestampPoller](../exoplayer-amzn-2.10.6/blood/timestamp_poll.blood) for each API 28 audio track. Call `poll_due` with monotonic microseconds and the Dolby passthrough flag before a hardware read. When due, pass the same time and flag to `poll` with the raw 32-bit frame position and timestamp in nanoseconds. Supply `.None` for an unsuccessful read. A reset during polling needs a fresh clock reading.
+
+A stale sample can change the stored timestamp without making it available for playback. Check the poll result before accepting or rejecting a sample. Use `has_timestamp` and `is_advancing` to distinguish an available timestamp from a moving clock. Reset on pause and start. Only a new track clears the frame wrap count.
+
+The original player still validates samples and selects the playback position. Removing the poller and its tests leaves those paths unchanged.
+
 ## Fire TV AAC timestamps
 
 Use `aftka_aac_slice` for the measured 48 kHz stereo AAC-LC fixture on AFTKA. Supply the zero-based decoded packet index from the start of the clip, the Android output timestamp in microseconds and the decoded frame count. Each packet contains 1,024 interleaved PCM frames. The decoder has removed one priming packet but its first output timestamp is 21,333 microseconds. Do not subtract that delay again from a timeline that already starts at zero.

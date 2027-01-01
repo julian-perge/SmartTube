@@ -1,0 +1,128 @@
+namespace sidx
+
+priv fn reading(frames: u32, time_ns: i64) -> Option<RawTimestamp> {
+    .Some(RawTimestamp { frame_position: frames, nano_time: time_ns })
+}
+
+priv fn unexpected_reset_clock() -> i64 {
+    assert false
+    0
+}
+
+test "timestamp poll gates reads, retains stale data and advances past repeated zeros" {
+    let poller = TimestampPoller.new(10000999)
+    assert poller.state() == .Initializing
+    assert poller.timestamp_frames() == 0
+    assert poller.timestamp_time_us() == 0
+    assert !poller.poll_due(4999, false)?
+    assert poller.poll(4999, false, reading(7, 10000000), unexpected_reset_clock)? == .NotDue
+    assert poller.timestamp_frames() == 0
+    assert poller.poll_due(5000, false)?
+    assert poller.poll(5000, false, reading(0, 9999999), unexpected_reset_clock)? == .Stale
+    assert !poller.has_timestamp()
+    assert poller.timestamp_time_us() == 9999
+    assert !poller.poll_due(9999, false)?
+    assert poller.poll(10000, false, reading(0, 10000000), unexpected_reset_clock)? == .Updated
+    assert poller.has_timestamp()
+    assert poller.state() == .Timestamp
+    assert poller.poll(15000, false, reading(0, 15000999), unexpected_reset_clock)? == .Updated
+    assert !poller.is_advancing()
+    assert poller.timestamp_time_us() == 15000
+    assert poller.poll(20000, false, reading(1, 20000500), unexpected_reset_clock)? == .Updated
+    assert poller.is_advancing()
+    assert poller.sample_interval_us() == 10000000
+    assert poller.poll(10019999, false, .None, unexpected_reset_clock)? == .NotDue
+    assert poller.poll(10020000, false, .None, { => 10021000999 })? == .Missing
+    assert poller.state() == .Initializing
+    assert poller.timestamp_time_us() == 20000
+    assert poller.timestamp_frames() == 1
+    assert poller.poll(10021000, false, reading(2, 10020999999), unexpected_reset_clock)? == .Stale
+}
+
+test "timestamp poll times out strictly after 500000 us and restarts after recovery" {
+    let poller = TimestampPoller.new(5000999)
+    assert poller.poll(500000, false, .None, unexpected_reset_clock)? == .Missing
+    assert poller.poll(505000, false, .None, unexpected_reset_clock)? == .Missing
+    assert poller.state() == .Initializing
+    assert poller.poll(505001, true, reading(4, 1000), unexpected_reset_clock)? == .Updated
+    assert poller.has_timestamp()
+    assert poller.poll(510001, false, .None, { => 520000000 })? == .Missing
+    assert poller.timestamp_frames() == 4
+    assert poller.timestamp_time_us() == 1
+    assert poller.poll(1020000, false, .None, unexpected_reset_clock)? == .Missing
+    assert poller.state() == .Initializing
+    assert poller.poll(1020001, true, .None, unexpected_reset_clock)? == .Missing
+    assert poller.state() == .NoTimestamp
+    assert poller.poll(11020000, false, reading(5, 11020000000), unexpected_reset_clock)? == .NotDue
+    assert poller.poll(11020001, false, .None, unexpected_reset_clock)? == .Missing
+    assert poller.state() == .NoTimestamp
+    assert poller.poll(21020001, false, reading(5, 21020001000), { => 21020002999 })? == .Updated
+    assert poller.state() == .Initializing
+    assert !poller.has_timestamp()
+    assert poller.timestamp_frames() == 5
+    assert poller.poll(21020002, false, reading(6, 21020001999), unexpected_reset_clock)? == .Stale
+    assert poller.poll(21025002, false, reading(7, 21020002000), unexpected_reset_clock)? == .Updated
+}
+
+test "timestamp rejection keeps the poll anchor until acceptance and reset" {
+    let poller = TimestampPoller.new(0)
+    assert poller.poll(5000, false, reading(9, 5000999), unexpected_reset_clock)? == .Updated
+    poller.accept(unexpected_reset_clock)
+    assert poller.state() == .Timestamp
+    poller.reject()
+    assert poller.state() == .Error
+    assert !poller.has_timestamp()
+    assert poller.poll(504999, false, .None, unexpected_reset_clock)? == .NotDue
+    assert poller.poll(505000, false, .None, unexpected_reset_clock)? == .Missing
+    assert poller.state() == .Error
+    assert poller.timestamp_frames() == 9
+    assert poller.timestamp_time_us() == 5000
+    assert poller.poll(1005000, false, reading(10, 1005000000), unexpected_reset_clock)? == .Updated
+    assert poller.state() == .Error
+    poller.accept({ => 1006000999 })
+    assert poller.state() == .Initializing
+    assert poller.timestamp_frames() == 10
+    assert poller.poll(1006000, false, reading(11, 1005999999), unexpected_reset_clock)? == .Stale
+    poller.reject()
+    poller.reset(1007000000)
+    assert poller.sample_interval_us() == 5000
+    assert poller.timestamp_frames() == 11
+    assert poller.poll(1007000, false, reading(12, 1007000000), unexpected_reset_clock)? == .Updated
+}
+
+test "timestamp wraps survive stale samples and reset but start over with a new track" {
+    let poller = TimestampPoller.new(1000)
+    assert poller.poll(0, true, reading(std.u32.MAX, -1999), unexpected_reset_clock)? == .Updated
+    assert poller.timestamp_time_us() == -1
+    assert poller.timestamp_frames() == 4294967295
+    poller.reset(6000000)
+    assert poller.poll(5000, false, reading(0, 5999999), unexpected_reset_clock)? == .Stale
+    assert poller.timestamp_frames() == 4294967296
+    assert poller.poll(5001, true, reading(0, -999), unexpected_reset_clock)? == .Updated
+    assert poller.timestamp_time_us() == 0
+    assert poller.timestamp_frames() == 4294967296
+    assert poller.poll(5002, true, reading(1, 6000000), unexpected_reset_clock)? == .Updated
+    assert poller.is_advancing()
+    assert poller.poll(5003, true, reading(0, 6001000), unexpected_reset_clock)? == .Updated
+    assert poller.timestamp_frames() == 8589934592
+    let next = TimestampPoller.new(6002000)
+    assert next.timestamp_frames() == 0
+    assert next.timestamp_time_us() == 0
+    assert next.poll(6002, false, reading(1, 6002000), unexpected_reset_clock)? == .Updated
+    assert next.timestamp_frames() == 1
+}
+
+test "timestamp poll reports unsupported arithmetic without consuming input" {
+    let poller = TimestampPoller.new(std.i64.MIN)
+    let timeout: Option<TimestampPoll> = try poller.poll(std.i64.MAX, true, .None, unexpected_reset_clock)
+    assert timeout.is_none()
+    assert poller.state() == .Initializing
+    assert !poller.poll_due(4999, false)?
+    assert poller.poll(std.i64.MAX, true, reading(1, std.i64.MIN), unexpected_reset_clock)? == .Updated
+    let interval: Option<TimestampPoll> = try poller.poll(std.i64.MIN, false, reading(2, 0), unexpected_reset_clock)
+    assert interval.is_none()
+    assert poller.timestamp_frames() == 1
+    assert poller.timestamp_time_us() == -9223372036854775
+    assert poller.poll(std.i64.MIN, true, reading(2, 0), unexpected_reset_clock)? == .Updated
+    assert poller.is_advancing()
+}
