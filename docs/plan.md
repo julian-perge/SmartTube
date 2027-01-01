@@ -188,6 +188,14 @@ At each query, `cues_at` returns positioned cues in input order, then joins the 
 
 Duration subtraction must fit a signed 64-bit integer. The original calculation can wrap on extreme timestamps. Blood reports overflow for those inputs.
 
+## Ordered audio groups
+
+Pass [select_audio_match](../common/blood/audio_match.blood) the groups after language filtering. Keep each candidate's original renderer coordinates and mark device exclusions as holes. Missing origin format means automatic selection.
+
+The original compares each candidate with the current winner. It can restore the previous winner at a group boundary. If no track passes the normal checks, the first eligible entry becomes the fallback. This can select a voice boost track that failed the initial check.
+
+Keep unsupported codec comparisons on the original path. Android still filters languages, checks devices and applies overrides. Removing the two audio_match files leaves the pair comparison available.
+
 ## Audio track comparisons
 
 Pass the saved choice first to [audio_bounds](../common/blood/audio_track.blood). A voice boost candidate needs a voice boost target even when the IDs match. The original checks both the explicit flags and the case-sensitive ID suffixes drc and vb.
