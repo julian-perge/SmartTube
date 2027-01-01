@@ -67,8 +67,8 @@ test "PCM underrun follows write attempts and excludes stopped tracks" {
 test "PCM stop snapshots once and simulates a capped 48 kHz head until reset" {
     let head = PcmHead.new()
     let start = pcm_sample(.Playing, 4800, 999)
-    assert head.is_ended(false, start, 9600)
-    assert !head.is_ended(true, start, 9600)
+    assert head.is_ended(.Uninitialized, start, 9600)
+    assert !head.is_ended(.Active, start, 9600)
     assert head.should_pause_track()
     assert head.stop_after_drain(start, 1000, 9600)
     assert !head.should_pause_track()
@@ -76,15 +76,26 @@ test "PCM stop snapshots once and simulates a capped 48 kHz head until reset" {
     assert !head.stop_after_drain(pcm_sample(.Stopped, 1, 1040), 1040, 1)
     let before_end = pcm_sample(.Stopped, 0xffffffff, 1099)
     assert head.position(before_end) == 9552
-    assert !head.is_ended(true, before_end, 9600)
+    assert !head.is_ended(.EndOfStreamHandled, before_end, 9600)
     let at_end = pcm_sample(.Stopped, 0, 1100)
     assert head.position(at_end) == 9600
-    assert head.is_ended(true, at_end, 9600)
+    assert head.is_ended(.EndOfStreamHandled, at_end, 9600)
     assert head.position(pcm_sample(.Playing, 0xffffffff, 1200)) == 9600
 
     head.reset()
     assert head.should_pause_track()
-    assert !head.is_ended(true, at_end, 9600)
+    assert !head.is_ended(.Active, at_end, 9600)
     assert head.position(at_end) == 0
     assert head.position(pcm_sample(.Playing, 1, 1200)) == 1
+}
+
+test "PCM replacement drain does not end the stream" {
+    let head = PcmHead.new()
+    let start = pcm_sample(.Playing, 4800, 1000)
+    assert head.stop_after_drain(start, 1000, 9600)
+
+    let drained = pcm_sample(.Stopped, 0, 1100)
+    assert head.position(drained) == 9600
+    assert !head.has_pending_data(drained, 9600)
+    assert !head.is_ended(.Active, drained, 9600)
 }

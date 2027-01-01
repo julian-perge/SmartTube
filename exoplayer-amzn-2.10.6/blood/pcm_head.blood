@@ -107,6 +107,15 @@ pub fn PcmHead.should_pause_track(head: PcmHead) -> bool {
     head.stop.is_none()
 }
 
-pub fn PcmHead.is_ended(mut head: PcmHead, initialized: bool, sample: PcmHeadSample, written_frames: i64) -> bool {
-    !initialized || (head.stop.is_some() && !head.has_pending_data(sample, written_frames))
+@derive(Copy, Eq)
+pub enum PcmSinkState {
+    Uninitialized
+    Active
+    EndOfStreamHandled
+}
+
+pub fn PcmHead.is_ended(
+    mut head: PcmHead, sink: PcmSinkState, sample: PcmHeadSample, written_frames: i64
+) -> bool {
+    sink == .Uninitialized || (sink == .EndOfStreamHandled && !head.has_pending_data(sample, written_frames))
 }
