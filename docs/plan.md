@@ -188,6 +188,14 @@ At each query, `cues_at` returns positioned cues in input order, then joins the 
 
 Duration subtraction must fit a signed 64-bit integer. The original calculation can wrap on extreme timestamps. Blood reports overflow for those inputs.
 
+## Audio track comparisons
+
+Pass the saved choice first to [audio_bounds](../common/blood/audio_track.blood). A voice boost candidate needs a voice boost target even when the IDs match. The original checks both the explicit flags and the case-sensitive ID suffixes drc and vb.
+
+For different IDs and a target of 100,000 bits per second, the original accepts 106,999 and rejects 107,000. It divides the target by 100 before multiplying by seven. With an unknown target bitrate the ceiling is 300,000 inclusive. Channel count does not decide this comparison.
+
+Use compare_audio separately to compare a candidate with the current winner. Keep the locale used for short codec names. The manager still handles language filtering and group fallback. In the original, fallback can select a voice boost track that failed the bounds check. Keep the original player in use. Removing both audio_track files undoes the offline comparison.
+
 ## Video track comparisons
 
 Use [video_bounds](../common/blood/video_track.blood) to check one candidate against a saved format or a preset with no ID. The results Outside, Exact and Within correspond to -1, 0 and 1 in the original selector. Supply the alternate preset and AVC preference flags explicitly.
