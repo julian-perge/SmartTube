@@ -1,0 +1,64 @@
+namespace search
+
+pub struct SearchWrapper {
+    pub kind: ItemType
+    pub title: Option<str>
+}
+
+pub struct SearchSection {
+    pub title: Option<str> = .None
+    pub continuation: Option<str> = .None
+    pub wrappers: Option<Vec<Option<SearchWrapper>>> = .None
+}
+
+priv fn shelf_wrappers(content: Option<view std.json.Value>) -> Option<Vec<Option<SearchWrapper>>> {
+    for key in ["horizontalListRenderer", "expandedShelfContentsRenderer", "gridRenderer"] {
+        let .Some(items) = field(field(content, key), "items") else { continue }
+        if !items.is_array() { continue }
+        let wrappers: Vec<Option<SearchWrapper>> = Vec.with_capacity(items.len())
+        for i in 0..items.len() {
+            if items.at_view(i) is .Some(item) && !item.is_null() {
+                wrappers.push(.Some(SearchWrapper { kind: item_type(item), title: item_title(item) }))
+            } else {
+                wrappers.push(.None)
+            }
+        }
+        return .Some(wrappers)
+    }
+    .None
+}
+
+priv fn shelf_continuation(content: Option<view std.json.Value>) -> Option<str> {
+    let horizontal = field(content, "horizontalListRenderer")
+    let .Some(entries) = field(horizontal, "continuations") else { return .None }
+    if !entries.is_array() { return .None }
+    for i in 0..entries.len() {
+        let entry = entries.at_view(i)
+        for key in ["nextContinuationData", "nextRadioContinuationData", "reloadContinuationData"] {
+            let .Some(token) = field(field(entry, key), "continuation") else { continue }
+            if token.is_str() { return token.as_str() }
+            if token.is_bool() || token.is_number() { return .Some(token.encode()) }
+        }
+    }
+    .None
+}
+
+pub fn search_sections(response: std.json.Value) -> Option<Vec<SearchSection>> {
+    let section_list = field(response.get_view("contents"), "sectionListRenderer")
+    let .Some(contents) = field(section_list, "contents") else { return .None }
+    if !contents.is_array() { return .None }
+    let sections: Vec<SearchSection> = Vec.with_capacity(contents.len())
+    for i in 0..contents.len() {
+        if field(contents.at_view(i), "shelfRenderer") is .Some(shelf) {
+            let content = shelf.get_view("content")
+            sections.push(SearchSection {
+                title: shelf_title(shelf),
+                continuation: shelf_continuation(content),
+                wrappers: shelf_wrappers(content)
+            })
+        } else {
+            sections.push(SearchSection {})
+        }
+    }
+    .Some(sections)
+}

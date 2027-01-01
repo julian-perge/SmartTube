@@ -1,0 +1,108 @@
+namespace number_seek
+
+priv fn subtitle_format(language: Option<str>) -> Option<SubtitleFormat> {
+    .Some(SubtitleFormat { language: language.clone() })
+}
+
+test "subtitle trimming uses a literal trailing marker and keeps null distinct from empty" {
+    assert subtitle_trim(.None) == .None
+    assert subtitle_trim_if_auto(.None) == .None
+    assert !subtitle_is_auto(.None)
+    for (raw, trimmed, auto) in [
+        ("", "", false),
+        ("*", "", true),
+        ("fr**", "fr*", true),
+        ("fr* ", "fr* ", false),
+        ("fr*\n", "fr*\n", false),
+        ("fr＊", "fr＊", false),
+        ("fr* - original", "fr", false),
+        ("English (auto-generated)", "English (auto-generated)", false),
+        ("Português (Portugal) - original", "Português", false),
+        ("中文 (简体) - 中国*", "中文", true),
+        ("fr‐CA*", "fr‐CA", true),
+        ("fr-CA*", "fr-CA", true),
+        ("fr () - ", "fr", false)
+    ] {
+        let language: Option<str> = .Some(raw.clone())
+        assert subtitle_is_auto(language) == auto
+        assert subtitle_trim(language) == .Some(trimmed.clone())
+        assert subtitle_trim_if_auto(language) == .Some(if auto { trimmed.clone() } else { raw.clone() })
+    }
+}
+
+test "subtitle trimming applies each replacement once with Java dot boundaries" {
+    for separator in ["\n", "\r", "\r\n", "\u{85}", "\u{2028}", "\u{2029}"] {
+        assert subtitle_trim(.Some("fr (x${separator}y) - z*")) == .Some("fr (x${separator}y)")
+        assert subtitle_trim(.Some("a - x${separator}b (y) - z*${separator}c - tail*")) ==
+            .Some("a${separator}b${separator}c - tail")
+        assert subtitle_trim(.Some("a - x${separator}b - y*")) == .Some("a${separator}b - y")
+    }
+    assert subtitle_trim(.Some("a (x\u{b}y\u{c}) - z*")) == .Some("a")
+    assert subtitle_trim(.Some("a (x) - b (y) - c*")) == .Some("a")
+    assert subtitle_trim(.Some("a - x (b) - y*")) == .Some("a")
+    assert subtitle_trim(.Some("a*\r\n*")) == .Some("a*\r\n")
+}
+
+test "subtitle raw language comparisons keep directional prefixes and marker preferences" {
+    let cases: Vec<(str, str, i32, i32)> = [
+        ("fr", "fr*", 1, 1),
+        ("fr*", "fr", 0, -1),
+        ("fr", "fr", 0, 1),
+        ("fr*", "fr*", 1, 0),
+        ("fr", "fr-CA", 0, 1),
+        ("fr-CA", "fr", -1, -1),
+        ("fr-CA*", "fr", -1, -1),
+        ("fr (France) - original", "FR-ca*", 1, 1),
+        ("fr (France)", "fr-CA*", -1, -1),
+        ("fr", "FR (France) - original", 0, 1),
+        ("fr\n", "FR\nCA*", 1, 1),
+        ("ёлка", "ЕЛКА*", 1, 1),
+        ("", "", 0, 1),
+        ("", "fr*", 1, 1),
+        ("*", "", 0, -1),
+        ("fr", "", -1, -1)
+    ]
+    for (a, b, bounds, rank) in cases {
+        let left = subtitle_format(.Some(a.clone()))
+        let right = subtitle_format(.Some(b.clone()))
+        assert subtitle_in_bounds(left, right, "en")? == bounds
+        assert compare_subtitle(left, right, "en")? == rank
+    }
+}
+
+test "subtitle missing formats and null languages have separate results" {
+    let absent: Option<SubtitleFormat> = .None
+    let null_language = subtitle_format(.None)
+    let empty = subtitle_format(.Some(""))
+    let unsupported = subtitle_format(.Some("ΟΣ"))
+    let cases: Vec<(Option<SubtitleFormat>, Option<SubtitleFormat>, i32, i32)> = [
+        (absent.clone(), absent.clone(), -1, -1),
+        (absent.clone(), unsupported.clone(), -1, -1),
+        (unsupported.clone(), absent.clone(), 1, 1),
+        (null_language.clone(), null_language.clone(), 0, 1),
+        (null_language.clone(), empty.clone(), -1, -1),
+        (empty.clone(), null_language.clone(), -1, -1),
+        (null_language.clone(), unsupported.clone(), -1, -1),
+        (unsupported.clone(), null_language.clone(), -1, -1)
+    ]
+    for (left, right, bounds, rank) in cases {
+        assert subtitle_in_bounds(left, right, "en")? == bounds
+        assert compare_subtitle(left, right, "en")? == rank
+    }
+}
+
+test "subtitle comparison uses the supplied locale and reports unsupported casing" {
+    let upper = subtitle_format(.Some("I"))
+    let lower_auto = subtitle_format(.Some("i*"))
+    let locales: Vec<(str, i32)> = [("en", 1), ("tr", -1), ("az", -1)]
+    for (locale, expected) in locales {
+        assert subtitle_in_bounds(upper, lower_auto, locale)? == expected
+        assert compare_subtitle(upper, lower_auto, locale)? == expected
+    }
+    assert compare_subtitle(subtitle_format(.Some("I\u{307}")), lower_auto, "tr")? == 1
+    assert subtitle_in_bounds(subtitle_format(.Some("Ì")), subtitle_format(.Some("i\u{307}\u{300}*")), "lt")? == 1
+    let unsupported = subtitle_format(.Some("ΟΣ"))
+    assert (try subtitle_in_bounds(unsupported, lower_auto, "en")) is .Err(UnsupportedSubtitleCasing {})
+    assert (try compare_subtitle(lower_auto, unsupported, "en")) is .Err(UnsupportedSubtitleCasing {})
+    assert (try compare_subtitle(subtitle_format(.Some("")), unsupported, "en")) is .Err(UnsupportedSubtitleCasing {})
+}

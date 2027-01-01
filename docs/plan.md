@@ -84,6 +84,12 @@ The original discards trailing empty fields. It appends only one field to an old
 
 Missing input, rejected field counts and unsupported conversions have separate outcomes. Non-ASCII numeric text and a frame rate that overflows to infinity require the original reader. Keep Android responsible for storage, track reconstruction and defaults. Removing both format_record files leaves that path unchanged.
 
+## Subtitle track comparison
+
+[Subtitle comparisons](../common/blood/subtitle_track.blood) use supplied format languages in their original order. The left label loses region and description suffixes and a trailing star before prefix matching. The original uses the same star for translated and automatically generated tracks. A parenthesized description alone does not mark a track.
+
+For fr followed by fr*, the original returned 1 for both bounds and comparison. Reversing them returned 0 and -1. Supply the locale language for casing. Keep the original path for unsupported casing, format construction and group selection. Remove both subtitle_track files together to undo this step.
+
 ## Subtitle text
 
 Use one [SubtitlePresentation](../common/blood/subtitles.blood) per subtitle manager. Call `on_cues` with the selected text cues in callback order. A cue ending in a space or line feed updates the previous text without emitting a cue. Other cues remove repeated text using that state. The view keeps the last emitted result.
@@ -149,6 +155,12 @@ Use [Reader.load_profile](../common/rates/profile.blood) with the stored profile
 Call `dispatch` with the current time in milliseconds. A due request captures the current values, including changes since the last notification. In the original app, setting a named rate of 2.5 twice postponed the save. A channel lookup then changed the current rate to 1.25. The callback saved 1.25.
 
 The snapshot owns its key, the loaded record and the current speed settings. Its named entries have no serialization order. Keep the unnamed entry distinct from both an empty name and the literal name `null`. Java still serializes and saves the profile. To roll back the comparison, remove the profile and its tests and restore the previous queue.
+
+## Search sections
+
+[search_sections](../common/search/sections.blood) reads the supplied TV search response in source order. Missing or null contents yield no list. Empty contents yield an empty list. A missing shelf still occupies its position. The first available horizontal, expanded or grid list wins, even when empty. Only horizontal continuations supply the page marker.
+
+The original public group kept source positions 0, 2 and 4 from a five-item shelf. The raw selector keeps all five positions, including the null slot and a fully watched item. Keep preferences, filtering, first-section access and live requests in the original app. Remove both sections files to undo the selector.
 
 ## Search titles
 
@@ -253,6 +265,8 @@ Intersect the ranges. Ignore text when audio or video is present. A missing inde
 If converting a finite index would overflow, use the original player. Keep that failure distinct from a missing index. The player still reads the manifest and determines the live window. Removing the two dash_range files leaves the existing segment indexes intact.
 
 ## DASH manifest refresh
+
+For a fixed replacement with an unknown period, derive the segment number from elapsed time without clamping to a previous count. Reject a shift if the first or last known segment number would overflow.
 
 [refresh_dash_index](../exoplayer-amzn-2.10.6/blood/dash_refresh.blood) aligns segment numbers across two supplied indexes. Pass the index from the old manifest even if the player has since loaded a separate index. For fixed templates, say whether the period determines the count. The original player evaluates both the old count and the last duration against the new period.
 
