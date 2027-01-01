@@ -1,12 +1,20 @@
 # Port SmartTube to Blood
 
-Keep the original player available until its replacement passes on every supported device. Use the original [revision](https://github.com/julian-perge/SmartTube/tree/a4e27f4b4b3883a6a0ecb91528cf3b899584708a) as the reference. Keep its APKs, recordings and personal data outside Git. Use the pinned revisions of SharedModules and MediaServiceCore. The checkout must have no sibling overrides from [settings.gradle](../settings.gradle).
+Deliver the full Blood app first on the Fire TV Stick AFTKA (kara), Fire OS 7 build PS7713.5443N, Android 9 API 28, with the 32-bit armeabi-v7a ABI. Check the model, build and ABI before comparing runs. Record any change separately.
+
+Use the pinned [source revision](https://github.com/julian-perge/SmartTube/tree/a4e27f4b4b3883a6a0ecb91528cf3b899584708a) and its SharedModules and MediaServiceCore revisions as the behavioral reference. An older installed app does not change the feature set. Keep APKs, recordings and personal data outside Git. The checkout must have no sibling overrides from [settings.gradle](../settings.gradle).
 
 ## What has to pass
 
-The final APKs contain no Java or Kotlin bytecode, including third-party code. Each flavor keeps its package, API range and ABI outputs. Inspect the actual contents of the universal package and each split. Verify installation, upgrade with saved settings, remote navigation and playback on each target. An untested combination stays open.
+The Fire TV APK must contain no Java or Kotlin bytecode, including third-party code. Inspect its contents and install it under an isolated package during testing. Preserve the existing installation and its data. Test upgrades with synthetic saved settings. Compare the same inputs on the device for navigation, appearance, playback, TV integrations, startup, memory, frame pacing and reliability. A fresh checkout must reproduce the app and the comparisons.
+
+Keep the original player and all reference builds and checks. Other devices, API levels, ABI splits, universal packages and additional flavors follow the Fire TV milestone. Their open findings remain recorded. A pass on one device covers only that configuration.
 
 Use Blood 0.0.28 for the app, tools and checks. Look up each capability in the installed standard library, packages and available Blood projects. Try it on the real input. Record the result and any gap before writing a replacement or adding a native dependency.
+
+## After the Fire TV milestone
+
+For each additional target, preserve each flavor's package ID, API range and ABI outputs. Inspect every split and universal APK for the expected native libraries and the absence of Java and Kotlin bytecode, including dependencies. Verify installation, upgrades with saved settings, remote navigation and playback on each target. Keep each untested combination open until it passes independently.
 
 ## What the original packages
 
@@ -54,12 +62,12 @@ Each row describes a milestone. Split it into changes that one independent verif
 | Milestone | Depends on | Scope | Evidence before switching over |
 | --- | --- | --- | --- |
 | M0. Original | Pinned source | Gradle variants, dependencies, manifests and TV driver | APK inspection, reproducible inputs, cold starts, navigation, playback, memory and frame captures |
-| M1. Android | M0 reference cases | NativeActivity and portable builds | DEX-free APKs on ARM64, ARMv7 and x86, original API floors, TV input, rendering, lifecycle, search, remote control and hardware playback |
+| M1. Android | M0 reference cases | ARMv7 NativeActivity on the Fire TV Stick | DEX-free installation, TV input, rendering, lifecycle, search, remote control and hardware playback |
 | M2. Core | M0 behavior records for each feature | Playback decisions, preferences, navigation and playlists in common | Same inputs, outputs, stored settings and restored state |
 | M3. Services | M0 response records and M2 models | MediaServiceCore and SharedModules consumers | Recorded and live signed-out browse, search, stream selection and errors, plus separate evidence for account features |
-| M4. Playback | M1 media proof and M3 streams | ExoPlayer consumers and player controls | Adaptive quality, audio sync, subtitles, live playback, seeking, pause and resume on each target |
+| M4. Playback | M1 media proof and M3 streams | ExoPlayer consumers and player controls | Adaptive quality, audio sync, subtitles, live playback, seeking, pause and resume on the Fire TV Stick |
 | M5. TV | M1 integration proof and M2 through M4 | Leanback, activities, providers, services and receivers | Remote journeys, text entry, TV search, background behavior, boot and deep links |
-| M6. Cutover | M0 through M5 | All flavors, packaging, public build instructions and CI | A fresh checkout reproduces all builds and comparisons. Every packaged dependency passes the bytecode audit. |
+| M6. Cutover | M0 through M5 | Fire TV APK, public build instructions and CI | A fresh checkout reproduces the build and physical comparisons. Every packaged dependency passes the bytecode audit. |
 
 Use the existing number-key seek case first. With number-key seeking enabled on a 100-second clip, the player consumes key 3 and requests 30,000 ms. Verify the request and the resulting playback on a TV. Include disabled seeking and unknown duration.
 
