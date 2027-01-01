@@ -1,0 +1,177 @@
+namespace sidx
+
+@derive(Copy)
+pub struct PcmMediaAdjustment {
+    pub origin_delta_us: i64
+    pub notify_renderer: bool
+}
+
+pub struct PcmMediaSink {
+    priv sample_rate: i64
+    priv origin_us: Option<i64>
+    priv initial_checkpoint_us: Option<i64>
+    priv checkpoint_offset_us: i64
+    priv needs_sync: bool
+    priv input_pending: bool
+    priv submitted_frames: i64
+    priv written_frames: i64
+}
+
+pub fn PcmMediaSink.new(input_sample_rate: i32, output_sample_rate: i32) -> Option<PcmMediaSink> {
+    if input_sample_rate <= 0 || input_sample_rate != output_sample_rate {
+        return .None
+    }
+    .Some(PcmMediaSink {
+        sample_rate: input_sample_rate.to_i64()
+        origin_us: .None
+        initial_checkpoint_us: .None
+        checkpoint_offset_us: 0
+        needs_sync: false
+        input_pending: false
+        submitted_frames: 0
+        written_frames: 0
+    })
+}
+
+pub fn PcmMediaSink.flush(mut sink: PcmMediaSink) {
+    sink.origin_us = .None
+    sink.initial_checkpoint_us = .None
+    sink.checkpoint_offset_us = 0
+    sink.needs_sync = false
+    sink.input_pending = false
+    sink.submitted_frames = 0
+    sink.written_frames = 0
+}
+
+pub fn PcmMediaSink.initialize_track(mut sink: PcmMediaSink, pts_us: i64) {
+    if sink.origin_us.is_none() && sink.initial_checkpoint_us.is_none() {
+        sink.initial_checkpoint_us = .Some(std.num.max(0, pts_us))
+    }
+}
+
+pub fn PcmMediaSink.discontinuity(mut sink: PcmMediaSink) {
+    if sink.origin_us.is_some() {
+        sink.needs_sync = true
+    }
+}
+
+priv fn pcm_media_outside_tolerance(delta_us: i64, tolerance_us: i64) -> bool {
+    delta_us != std.i64.MIN && (delta_us > tolerance_us || delta_us < -tolerance_us)
+}
+
+@overflow(wrap)
+pub fn PcmMediaSink.submit(mut sink: PcmMediaSink, pts_us: i64, frames: i64, trimmed_frames_before_buffer: i64) -> PcmMediaAdjustment {
+    sink.initialize_track(pts_us)
+    let adjustment_us: i64 = 0
+    if !sink.input_pending && frames > 0 {
+        if sink.origin_us is .Some(origin_us) {
+            let expected_us = origin_us +
+                (sink.submitted_frames - trimmed_frames_before_buffer) * 1000000 / sink.sample_rate
+            let delta_us = pts_us - expected_us
+            if sink.needs_sync || pcm_media_outside_tolerance(delta_us, 200000) {
+                adjustment_us = delta_us
+                sink.origin_us = .Some(origin_us + delta_us)
+                sink.needs_sync = false
+            }
+        } else {
+            sink.origin_us = .Some(std.num.max(0, pts_us))
+        }
+        sink.submitted_frames += frames
+        sink.input_pending = true
+    }
+    PcmMediaAdjustment { origin_delta_us: adjustment_us, notify_renderer: adjustment_us != 0 }
+}
+
+pub fn PcmMediaSink.finish_input(mut sink: PcmMediaSink) {
+    sink.input_pending = false
+}
+
+@overflow(wrap)
+pub fn PcmMediaSink.write_frames(mut sink: PcmMediaSink, successful_frames: i64) {
+    if successful_frames > 0 {
+        sink.written_frames += successful_frames
+    }
+}
+
+@overflow(wrap)
+pub fn PcmMediaSink.position(mut sink: PcmMediaSink, track_position_us: Option<i64>) -> Option<i64> {
+    let .Some(origin_us) = sink.origin_us else { return .None }
+    let .Some(track_us) = track_position_us else { return .None }
+    let capped_us = std.num.min(track_us, sink.written_frames * 1000000 / sink.sample_rate)
+    if capped_us >= 0 && sink.initial_checkpoint_us is .Some(checkpoint_us) {
+        sink.checkpoint_offset_us = checkpoint_us - origin_us
+        sink.initial_checkpoint_us = .None
+    }
+    .Some(origin_us + capped_us + sink.checkpoint_offset_us)
+}
+
+@derive(Copy)
+pub struct PcmRendererPosition {
+    pub position_us: i64
+    pub allow_first_input_jump: bool
+    pub allow_sink_jump: bool
+}
+
+@derive(Copy)
+pub struct PcmMediaRenderer {
+    priv cached: PcmRendererPosition
+    priv started: bool
+}
+
+pub fn PcmMediaRenderer.new() -> PcmMediaRenderer {
+    PcmMediaRenderer {
+        cached: PcmRendererPosition {
+            position_us: 0
+            allow_first_input_jump: false
+            allow_sink_jump: false
+        }
+        started: false
+    }
+}
+
+pub fn PcmMediaRenderer.reset_position(mut renderer: PcmMediaRenderer, position_us: i64) {
+    renderer.cached = PcmRendererPosition {
+        position_us
+        allow_first_input_jump: true
+        allow_sink_jump: true
+    }
+}
+
+pub fn PcmMediaRenderer.start(mut renderer: PcmMediaRenderer) {
+    renderer.started = true
+}
+
+pub fn PcmMediaRenderer.stop(mut renderer: PcmMediaRenderer, sink_us: Option<i64>) {
+    renderer.update_position(sink_us)
+    renderer.started = false
+}
+
+@overflow(wrap)
+pub fn PcmMediaRenderer.queue_input(mut renderer: PcmMediaRenderer, pts_us: i64, decode_only: bool) {
+    if renderer.cached.allow_first_input_jump && !decode_only {
+        if pcm_media_outside_tolerance(pts_us - renderer.cached.position_us, 500000) {
+            renderer.cached.position_us = pts_us
+        }
+        renderer.cached.allow_first_input_jump = false
+    }
+}
+
+pub fn PcmMediaRenderer.sink_discontinuity(mut renderer: PcmMediaRenderer) {
+    renderer.cached.allow_sink_jump = true
+}
+
+priv fn PcmMediaRenderer.update_position(mut renderer: PcmMediaRenderer, sink_us: Option<i64>) {
+    if sink_us is .Some(candidate_us) && candidate_us != std.i64.MIN {
+        if renderer.cached.allow_sink_jump || candidate_us > renderer.cached.position_us {
+            renderer.cached.position_us = candidate_us
+        }
+        renderer.cached.allow_sink_jump = false
+    }
+}
+
+pub fn PcmMediaRenderer.position(mut renderer: PcmMediaRenderer, sink_us: Option<i64>) -> PcmRendererPosition {
+    if renderer.started {
+        renderer.update_position(sink_us)
+    }
+    renderer.cached
+}

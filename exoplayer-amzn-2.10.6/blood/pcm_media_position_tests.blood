@@ -1,0 +1,154 @@
+namespace sidx
+
+test "PCM media position caps signed track time at successful writes across retries" {
+    let .Some(sink) = PcmMediaSink.new(48000, 48000) else { assert false; return }
+    assert sink.position(.Some(0)) == .None
+    let first = sink.submit(30000000, 1134, 0)
+    assert first.origin_delta_us == 0
+    assert !first.notify_renderer
+    assert sink.position(.None) == .None
+    assert sink.position(.Some(0)) == .Some(30000000)
+
+    sink.write_frames(768)
+    assert sink.position(.Some(100000)) == .Some(30016000)
+    sink.discontinuity()
+    let retry = sink.submit(30000000, 1134, 0)
+    assert !retry.notify_renderer
+    sink.write_frames(0)
+    sink.write_frames(-1)
+    assert sink.position(.Some(100000)) == .Some(30016000)
+    sink.write_frames(366)
+    assert sink.position(.Some(23625)) == .Some(30023625)
+    sink.finish_input()
+
+    let next = sink.submit(30023625, 719250, 0)
+    assert next.origin_delta_us == 0
+    assert !next.notify_renderer
+    sink.write_frames(719250)
+    assert sink.position(.Some(20000000)) == .Some(45008000)
+}
+
+test "PCM origin uses cumulative trimming and a strict signed 200 millisecond threshold" {
+    let offsets: [i64; 4] = [-200001, -200000, 200000, 200001]
+    for offset in offsets {
+        let .Some(sink) = PcmMediaSink.new(48000, 48000) else { assert false; return }
+        let _ = sink.submit(30000000, 1024, 0)
+        sink.finish_input()
+        sink.write_frames(768)
+        assert sink.position(.Some(0)) == .Some(30000000)
+        let adjustment = sink.submit(30016000 + offset, 1024, 256)
+        let crosses = offset == -200001 || offset == 200001
+        let expected = if crosses { offset } else { 0 }
+        assert adjustment.origin_delta_us == expected
+        assert adjustment.notify_renderer == crosses
+        assert sink.position(.Some(0)) == .Some(30000000 + expected)
+    }
+}
+
+test "PCM initial checkpoint absorbs an earlier rebase on the first nonnegative reading" {
+    let .Some(sink) = PcmMediaSink.new(48000, 48000) else { assert false; return }
+    let _ = sink.submit(30000000, 480, 0)
+    sink.finish_input()
+    sink.write_frames(480)
+    sink.discontinuity()
+    let first = sink.submit(30030000, 480, 0)
+    assert first.origin_delta_us == 20000
+    assert first.notify_renderer
+    assert sink.position(.None) == .None
+    assert sink.position(.Some(-10000)) == .Some(30010000)
+    assert sink.position(.Some(0)) == .Some(30000000)
+    assert sink.position(.Some(-10000)) == .Some(29990000)
+
+    sink.finish_input()
+    sink.discontinuity()
+    let second = sink.submit(30030000, 480, 0)
+    assert second.origin_delta_us == -10000
+    assert second.notify_renderer
+    assert sink.position(.Some(0)) == .Some(29990000)
+}
+
+test "PCM empty initialization keeps checkpoint PTS separate and flush clears old state" {
+    assert PcmMediaSink.new(0, 0).is_none()
+    assert PcmMediaSink.new(44100, 48000).is_none()
+    let .Some(sink) = PcmMediaSink.new(48000, 48000) else { assert false; return }
+    let _ = sink.submit(-4000, 0, 0)
+    assert sink.position(.Some(0)) == .None
+    sink.discontinuity()
+    let _ = sink.submit(30000000, 480, 0)
+    sink.write_frames(480)
+    assert sink.position(.Some(-1)) == .Some(29999999)
+    assert sink.position(.Some(0)) == .Some(0)
+
+    sink.discontinuity()
+    sink.flush()
+    assert sink.position(.Some(0)) == .None
+    let _ = sink.submit(42000000, 480, 0)
+    assert sink.position(.Some(100000)) == .Some(42000000)
+    sink.finish_input()
+    let next = sink.submit(42010000, 480, 0)
+    assert !next.notify_renderer
+}
+
+test "PCM renderer uses one sink jump after seek or a notified discontinuity" {
+    let renderer = PcmMediaRenderer.new()
+    renderer.reset_position(30000000)
+    renderer.start()
+    let missing = renderer.position(.None)
+    assert missing.position_us == 30000000
+    assert missing.allow_sink_jump
+    assert missing.allow_first_input_jump
+
+    let first = renderer.position(.Some(29990000))
+    assert first.position_us == 29990000
+    assert !first.allow_sink_jump
+    assert renderer.position(.Some(29980000)).position_us == 29990000
+
+    let .Some(sink) = PcmMediaSink.new(48000, 48000) else { assert false; return }
+    let _ = sink.submit(30000000, 480, 0)
+    sink.finish_input()
+    sink.discontinuity()
+    let zero = sink.submit(30010000, 480, 0)
+    assert zero.origin_delta_us == 0
+    assert !zero.notify_renderer
+    assert renderer.position(.Some(29980000)).position_us == 29990000
+
+    sink.finish_input()
+    sink.discontinuity()
+    let adjustment = sink.submit(30010000, 480, 0)
+    assert adjustment.origin_delta_us == -10000
+    assert adjustment.notify_renderer
+    renderer.sink_discontinuity()
+    assert renderer.position(.None).allow_sink_jump
+    assert renderer.position(.Some(29980000)).position_us == 29980000
+    assert renderer.position(.Some(29970000)).position_us == 29980000
+}
+
+test "PCM renderer defers first-input correction for decode-only and keeps a paused cache" {
+    let renderer = PcmMediaRenderer.new()
+    renderer.reset_position(30000000)
+    renderer.queue_input(31000000, true)
+    assert renderer.position(.Some(35000000)).allow_first_input_jump
+    renderer.queue_input(30500000, false)
+    let at_threshold = renderer.position(.None)
+    assert at_threshold.position_us == 30000000
+    assert !at_threshold.allow_first_input_jump
+    renderer.queue_input(31000000, false)
+    assert renderer.position(.None).position_us == 30000000
+
+    renderer.reset_position(30000000)
+    renderer.queue_input(29499999, false)
+    assert renderer.position(.None).position_us == 29499999
+    renderer.reset_position(30000000)
+    renderer.queue_input(30500001, false)
+    assert renderer.position(.None).position_us == 30500001
+    renderer.start()
+    renderer.stop(.Some(30000000))
+    let paused = renderer.position(.Some(40000000))
+    assert paused.position_us == 30000000
+    assert !paused.allow_sink_jump
+    renderer.reset_position(42000000)
+    let seek = renderer.position(.Some(40000000))
+    assert seek.position_us == 42000000
+    assert seek.allow_sink_jump
+    assert seek.allow_first_input_jump
+}

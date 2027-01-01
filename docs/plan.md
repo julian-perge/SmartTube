@@ -341,6 +341,14 @@ The manager can restore the previous winner at a group boundary. Flattening grou
 
 Keep a missing left codec error separate from an empty selection. Android still builds the groups, checks the device, applies overrides and starts playback. Removing both video_match files leaves the pair comparisons available.
 
+## PCM media time
+
+Use [PcmMediaSink](../exoplayer-amzn-2.10.6/blood/pcm_media_position.blood) for linear PCM with equal input and output rates, normal speed and no silence skipping. Submit each input with its presentation time, frame count and prior trimming. Report each successful write separately. Retry the same input until complete, then call `finish_input`. The caller owns buffer identity and validates byte counts.
+
+Pass the selected track position in microseconds. The sink caps it at the duration actually written. The initial checkpoint takes effect on the first nonnegative capped position. A timestamp difference greater than 200,000 us in either direction requests a new origin. Forward a nonzero adjustment to the renderer.
+
+After a reset, the first presentable input and the next available sink position have separate permissions to update the cached renderer position. Later readings can move backward only after another discontinuity. The original player still selects the active clock, handles changes of speed and drives playback. Removing the adapter and tests leaves it unchanged.
+
 ## PCM playback position
 
 Create a [PcmPosition](../exoplayer-amzn-2.10.6/blood/pcm_position.blood) for each API 28 linear PCM track at normal speed. Supply the sample rate, buffer size in frames and whether the platform can report latency. Pass the sampling and position clocks separately. The head readings are already in microseconds. The fallback can use a different observation.

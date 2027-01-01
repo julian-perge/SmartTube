@@ -70,6 +70,7 @@ The first delivery target is the AFTKA Fire TV Stick on build PS7713.5443N, API 
 | [DASH format selection](plan.md#dash-format-selection) | The offline selector orders one video or audio set at a time. The original parser still builds manifests and the player still selects tracks. |
 | [DASH seek ranges](plan.md#dash-seek-ranges) | Blood combines the first representation indexes for one period. The original player still supplies manifest updates and live timing. |
 | [Finite DASH indexes](plan.md#finite-dash-indexes) | Blood matched 59 lookups and 27 start and duration pairs for fixed templates and expanded timelines. The comparison excludes XML parsing and live updates. |
+| [PCM media time](plan.md#pcm-media-time) | The offline sink counts partial writes and maps track position to media time. The renderer keeps separate rules for the first input and the first sink reading. |
 | [PCM playback position](plan.md#pcm-playback-position) | The offline selector handles raw and smoothed head readings, timestamps and latency. The player still owns the final media clock. |
 | [Audio timestamp polling](plan.md#audio-timestamp-polling) | The offline poller tracks sample availability, frame wrap and startup. Hardware sampling and playback position selection remain in the original player. |
 | [Fire TV AAC timestamps](plan.md#fire-tv-aac-timestamps) | The offline mapping selected the 3,360,000 frames after the 30-second seek and a shorter window of 720,384 frames. It assumes the observed priming behavior. |
