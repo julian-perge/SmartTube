@@ -84,6 +84,12 @@ The original discards trailing empty fields. It appends only one field to an old
 
 Missing input, rejected field counts and unsupported conversions have separate outcomes. Non-ASCII numeric text and a frame rate that overflows to infinity require the original reader. Keep Android responsible for storage, track reconstruction and defaults. Removing both format_record files leaves that path unchanged.
 
+## Subtitle group selection
+
+[The subtitle matcher](../common/blood/subtitle_match.blood) takes ordered groups of supplied formats and their original coordinates. An equal-bitrate manual match can end the search. With unequal bitrates the manager can restore the previous winner after a group, so preserve the boundaries.
+
+For two French tracks followed by another French track in a second group, the original chose the second track in the first group when all codecs matched wvtt and bitrates differed from the saved rate. Flattening the groups changed the winner. Keep the original for unsupported casing and codecs, format construction and playback. Remove both subtitle_match files to undo this selector.
+
 ## Subtitle track comparison
 
 [Subtitle comparisons](../common/blood/subtitle_track.blood) use supplied format languages in their original order. The left label loses region and description suffixes and a trailing star before prefix matching. The original uses the same star for translated and automatically generated tracks. A parenthesized description alone does not mark a track.
