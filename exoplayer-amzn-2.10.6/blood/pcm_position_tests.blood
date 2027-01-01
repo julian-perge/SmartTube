@@ -1,0 +1,160 @@
+namespace sidx
+
+priv fn pcm_read(now: i64, head: i64) -> PcmPositionRead {
+    PcmPositionRead {
+        playing: true
+        sample_head_us: .Some(head)
+        sample_time_us: now
+        position_time_us: now
+        fallback_head_us: .Some(head)
+        timestamp: .Some(.None)
+        latency_ms: .Some(0)
+        source_ended: false
+    }
+}
+
+priv fn pcm_stamp(frames: u32, us: i64) -> Option<Option<RawTimestamp>> {
+    .Some(.Some(RawTimestamp { frame_position: frames, nano_time: us * 1000 }))
+}
+
+priv fn pcm_no_reset() -> i64 {
+    assert false
+    0
+}
+
+test "PCM reads the fallback head separately before the first sample" {
+    let track = PcmPosition.new(48000, 480, true, 0)?
+    let input = pcm_read(500000, 0)
+    input.timestamp = .None
+    input.latency_ms = .None
+    input.fallback_head_us = .Some(42)
+    assert track.read(input, pcm_no_reset)?.position_us == 42
+    input.sample_head_us = .Some(10)
+    input.sample_time_us = 29999
+    input.timestamp = .Some(.None)
+    assert track.read(input, pcm_no_reset)?.position_us == 42
+    input.sample_time_us = 30000
+    input.position_time_us = 30100
+    input.fallback_head_us = .None
+    assert track.read(input, pcm_no_reset)?.position_us == 110
+}
+
+test "PCM rolls ten separately truncated offsets and start preserves smoothing" {
+    let track = PcmPosition.new(48000, 0, false, 0)?
+    for index in 0..11 {
+        let now = 30000 * (index.to_i64() + 1)
+        let offset: i64 = if index == 0 { -101 } else { -19 }
+        let result = track.read(pcm_read(now, now + offset), pcm_no_reset)?
+        if index == 9 {
+            assert result.position_us == now - 19
+        }
+        if index == 10 {
+            assert result.position_us == now - 10
+        }
+    }
+    track.start(331000000)
+    let input = pcm_read(331000, 77)
+    input.playing = false
+    assert track.read(input, pcm_no_reset)?.position_us == 330990
+    assert track.pause(false, { => 331000000 })
+    assert track.read(input, pcm_no_reset)?.position_us == 77
+    assert !track.pause(true, pcm_no_reset)
+}
+
+test "PCM samples latency on the boundary and subtracts it only in fallback" {
+    let track = PcmPosition.new(48000, 480, true, 0)?
+    let input = pcm_read(499999, 100)
+    input.latency_ms = .Some(5010)
+    assert track.read(input, pcm_no_reset)?.position_us == 100
+    input.sample_time_us = 500000
+    input.position_time_us = 500000
+    let exact = track.read(input, pcm_no_reset)?
+    assert exact.position_us == -4999899
+    assert exact.invalid_latency_us.is_none()
+    input.source_ended = true
+    assert track.read(input, pcm_no_reset)?.position_us == 101
+    input.source_ended = false
+    input.sample_time_us = 1000000
+    input.position_time_us = 1000000
+    input.latency_ms = .Some(5011)
+    let excess = track.read(input, pcm_no_reset)?
+    assert excess.invalid_latency_us == .Some(5001000)
+    assert excess.position_us == 250101
+    input.sample_time_us = 1500000
+    input.position_time_us = 1500000
+    input.latency_ms = .Some(9)
+    assert track.read(input, pcm_no_reset)?.invalid_latency_us.is_none()
+}
+
+test "PCM validates timestamp boundaries with ordered mismatch payloads and error recovery" {
+    let track = PcmPosition.new(1000, 0, false, 0)?
+    let input = pcm_read(5000, 1000)
+    input.timestamp = pcm_stamp(5001, 5005000)
+    assert track.read(input, pcm_no_reset)?.position_us == 5001000
+    input.sample_time_us = 10000
+    input.timestamp = pcm_stamp(5002, 5010001)
+    let result = track.read(input, pcm_no_reset)?
+    let .Some(event) = result.timestamp_event else { assert false; return }
+    assert event.mismatch == .SystemTime
+    assert event.timestamp_frames == 5002
+    assert event.timestamp_time_us == 5010001
+    assert event.sample_time_us == 10000
+    assert event.sample_head_us == 1000
+    assert result.position_us == 1000
+    input.sample_time_us = 510000
+    input.timestamp = pcm_stamp(5003, 510000)
+    let rejected = track.read(input, pcm_no_reset)?
+    let .Some(position_event) = rejected.timestamp_event else { assert false; return }
+    assert position_event.mismatch == .PositionFrames
+    input.sample_time_us = 1010000
+    input.timestamp = pcm_stamp(5003, 1010000)
+    input.sample_head_us = .Some(5003000)
+    assert track.read(input, { => 1011000000 })?.timestamp_event.is_none()
+    input.sample_time_us = 1011000
+    input.timestamp = pcm_stamp(5003, 1010999)
+    assert track.read(input, pcm_no_reset)?.position_us != 5003000
+    input.sample_time_us = 1016000
+    input.timestamp = pcm_stamp(5003, 1011000)
+    assert track.read(input, pcm_no_reset)?.position_us == 5003000
+}
+
+test "PCM stationary and advancing timestamps skip latency and fall back after loss" {
+    let track = PcmPosition.new(1000, 0, true, 0)?
+    let input = pcm_read(500000, 1000)
+    input.timestamp = pcm_stamp(1, 500000)
+    input.latency_ms = .Some(10)
+    assert track.read(input, pcm_no_reset)?.position_us == 1000
+    input.sample_time_us = 505000
+    input.timestamp = pcm_stamp(1, 505000)
+    assert track.read(input, pcm_no_reset)?.position_us == 1000
+    input.sample_time_us = 510000
+    input.timestamp = pcm_stamp(2, 511000)
+    input.position_time_us = 510500
+    assert track.read(input, pcm_no_reset)?.position_us == 1500
+    input.sample_time_us = 10510000
+    input.position_time_us = 10510100
+    input.timestamp = .Some(.None)
+    input.latency_ms = .Some(10)
+    assert track.read(input, { => 10510090000 })?.position_us == 4996100
+}
+
+test "PCM fails closed on unread or invalid observations and does not commit overflow" {
+    let track = PcmPosition.new(48000, 0, true, 0)?
+    let input = pcm_read(500000, 100)
+    input.timestamp = .None
+    let absent: Option<PcmPositionResult> = try track.read(input, pcm_no_reset)
+    assert absent.is_none()
+    input.timestamp = pcm_stamp(1, 500000)
+    input.latency_ms = .None
+    let unknown_latency: Option<PcmPositionResult> = try track.read(input, pcm_no_reset)
+    assert unknown_latency.is_none()
+    input.sample_head_us = .Some(-1)
+    let negative: Option<PcmPositionResult> = try track.read(input, pcm_no_reset)
+    assert negative.is_none()
+    input = pcm_read(30000, std.i64.MAX)
+    input.position_time_us = std.i64.MAX
+    let overflow: Option<PcmPositionResult> = try track.read(input, pcm_no_reset)
+    assert overflow.is_none()
+    input = pcm_read(29999, 7)
+    assert track.read(input, pcm_no_reset)?.position_us == 7
+}

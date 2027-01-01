@@ -341,6 +341,14 @@ The manager can restore the previous winner at a group boundary. Flattening grou
 
 Keep a missing left codec error separate from an empty selection. Android still builds the groups, checks the device, applies overrides and starts playback. Removing both video_match files leaves the pair comparisons available.
 
+## PCM playback position
+
+Create a [PcmPosition](../exoplayer-amzn-2.10.6/blood/pcm_position.blood) for each API 28 linear PCM track at normal speed. Supply the sample rate, buffer size in frames and whether the platform can report latency. Pass the sampling and position clocks separately. The head readings are already in microseconds. The fallback can use a different observation.
+
+Pass an outer `.None` for a missing timestamp observation and `.Some(.None)` when the track returned no timestamp. The selector uses a ten-sample offset window when timestamps are unavailable. It reports rejected timestamps and excessive latency to the caller. A failed read leaves the state unchanged.
+
+The player still handles head wrap, stalls, draining, written-frame limits and the final media clock. Removing the selector and its tests leaves the original player unchanged.
+
 ## Audio timestamp polling
 
 Create one [TimestampPoller](../exoplayer-amzn-2.10.6/blood/timestamp_poll.blood) for each API 28 audio track. Call `poll_due` with monotonic microseconds and the Dolby passthrough flag before a hardware read. When due, pass the same time and flag to `poll` with the raw 32-bit frame position and timestamp in nanoseconds. Supply `.None` for an unsuccessful read. A reset during polling needs a fresh clock reading.
