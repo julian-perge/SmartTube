@@ -102,6 +102,13 @@ pub fn valid_display(width: i32, height: i32, dpi: i32) -> i32 {
     if width == 1920 && height == 1080 && dpi == 320 { 1 } else { 0 }
 }
 
+@export("valid_card")
+pub fn valid_card(title: i32, content: i32, clip: i32) -> i32 {
+    let measured = metrics(title, content)
+    measured.clip_height = clip
+    if number_seek.aftka_browse_card(measured, 0, false).is_some() { 1 } else { 0 }
+}
+
 @export("card_identity")
 pub fn card_identity(token: u32, column: u32) -> i32 {
     let rows = fixture_rows()

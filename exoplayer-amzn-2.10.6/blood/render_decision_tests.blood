@@ -1,0 +1,195 @@
+namespace sidx
+
+priv fn output_timing(position_us: i64, early_us: i64) -> OutputTiming {
+    OutputTiming {
+        position_us, buffer_pts_us: position_us + early_us, stream_offset_us: 123,
+        loop_start_us: 1000000, elapsed_now_ms: 1000, system_time_ns: 1000000000,
+        last_render_us: 1000000, started: true, rendered_first: true,
+        dummy_surface: false, decode_only: false, last_buffer: false, vsync: .None,
+    }
+}
+
+test "decode-only anchors position and dummy takes priority over first render" {
+    let state = RenderDecision.new()
+    let input = output_timing(100000, -30000)
+    input.decode_only = true
+    input.dummy_surface = true
+    input.rendered_first = false
+    input.vsync = .Some(VsyncGrid { sample_ns: 0, period_ns: 0 })
+    assert state.decide(input)? == .Skip { presentation_us: 69877 }
+    input.last_buffer = true
+    assert state.decide(input)? == .Wait
+    input.buffer_pts_us -= 1
+    assert state.decide(input)? == .Skip { presentation_us: 69876 }
+    input.dummy_surface = false
+    input.started = false
+    assert state.decide(input)? == .Render { presentation_us: 69876, release_ns: 1000000000 }
+    input.rendered_first = true
+    input.started = true
+    assert state.decide(input)? == .Wait
+    state.reset_position()
+    input.position_us += 1
+    assert state.decide(input)? == .Wait
+}
+
+test "force render uses raw lateness and strictly more than 100 ms since last render" {
+    let state = RenderDecision.new()
+    let input = output_timing(200000, -30001)
+    input.last_render_us = 900000
+    assert state.decide(input)? == .Wait
+    input.last_render_us -= 1
+    input.started = false
+    assert state.decide(input)? == .Wait
+    input.started = true
+    input.buffer_pts_us += 1
+    assert state.decide(input)? == .Wait
+    input.buffer_pts_us -= 1
+    assert state.decide(input)? == .Render { presentation_us: 169876, release_ns: 1000000000 }
+}
+
+test "API 28 drops and schedules against adjusted time with strict thresholds" {
+    let state = RenderDecision.new()
+    assert state.decide(output_timing(0, 0))? == .Wait
+    for (early_us, expected) in [
+        (-500001i64, OutputCommand.TryKeyframe { position_us: 600000, presentation_us: 100876 }),
+        (-500000, .Drop { presentation_us: 100877 }),
+        (-30001, .Drop { presentation_us: 570876 }),
+        (-30000, .Render { presentation_us: 570877, release_ns: 970000000 }),
+        (49999, .Render { presentation_us: 650876, release_ns: 1049999000 }),
+        (50000, .Wait),
+    ] {
+        state.reset_clock()
+        let input = output_timing(600000, early_us + 1000)
+        input.loop_start_us -= 1000
+        assert state.decide(input)? == expected
+    }
+    assert finish_keyframe_drop(100876, true) == .Wait
+    assert finish_keyframe_drop(100876, false) == .Drop { presentation_us: 100876 }
+    let last = output_timing(600000, -500001)
+    last.last_buffer = true
+    last.decode_only = true
+    assert state.decide(last)? == .Render { presentation_us: 99876, release_ns: 499999000 }
+}
+
+test "Sony fix uses raw lateness for dummy and force rendering" {
+    let state = RenderDecision.new()
+    let input = output_timing(2000000, -1000000)
+    input.dummy_surface = true
+    assert state.decide_with_sony_fix(input, true)? == .Wait
+    input.buffer_pts_us -= 1
+    assert state.decide_with_sony_fix(input, true)? == .Skip { presentation_us: 999876 }
+    input.dummy_surface = false
+    input.last_render_us = 900000
+    assert state.decide_with_sony_fix(input, true)? == .Wait
+    input.last_render_us -= 1
+    input.buffer_pts_us += 1
+    assert state.decide_with_sony_fix(input, true)? == .Wait
+    input.buffer_pts_us -= 1
+    assert state.decide_with_sony_fix(input, true)? ==
+        .Render { presentation_us: 999876, release_ns: 1000000000 }
+}
+
+test "Sony fix uses adjusted lateness for timed drop and keyframe requests" {
+    let state = RenderDecision.new()
+    assert state.decide_with_sony_fix(output_timing(0, 0), true)? == .Wait
+    for (early_us, expected) in [
+        (-1500001i64, OutputCommand.TryKeyframe { position_us: 2000000, presentation_us: 500876 }),
+        (-1500000, .Drop { presentation_us: 500877 }),
+        (-1000001, .Drop { presentation_us: 1000876 }),
+        (-1000000, .Render { presentation_us: 1000877, release_ns: 0 }),
+        (-30001, .Render { presentation_us: 1970876, release_ns: 969999000 }),
+    ] {
+        state.reset_clock()
+        let input = output_timing(2000000, early_us + 1000)
+        input.loop_start_us -= 1000
+        assert state.decide_with_sony_fix(input, true)? == expected
+    }
+    let last = output_timing(2000000, -1500001)
+    last.last_buffer = true
+    last.decode_only = true
+    state.reset_clock()
+    assert state.decide_with_sony_fix(last, true)? ==
+        .Render { presentation_us: 499876, release_ns: -500001000 }
+}
+
+test "Amazon fix changes only the codec release timestamp" {
+    let state = RenderDecision.new()
+    let first = output_timing(0, 0)
+    first.rendered_first = false
+    let immediate = state.decide_with_sony_fix(first, true)?
+    assert immediate == .Render { presentation_us: -123, release_ns: 1000000000 }
+    assert immediate.codec_action(false) == .ReleaseAt { release_ns: 1000000000 }
+    assert immediate.codec_action(true) == .ReleaseAt { release_ns: 0 }
+
+    let timed = state.decide_with_sony_fix(output_timing(600000, -30001), true)?
+    assert timed == .Render { presentation_us: 569876, release_ns: 969999000 }
+    assert timed.codec_action(false) == .ReleaseAt { release_ns: 969999000 }
+    assert timed.codec_action(true) == .ReleaseAt { release_ns: 0 }
+
+    for amazon_fix in [false, true] {
+        let skip = OutputCommand.Skip { presentation_us: 1 }
+        assert skip.codec_action(amazon_fix) == .ReleaseWithoutRender
+        let request = OutputCommand.TryKeyframe { position_us: 2000000, presentation_us: 1 }
+        assert request.codec_action(amazon_fix) == .Keep
+        assert finish_keyframe_drop(1, true).codec_action(amazon_fix) == .Keep
+        assert finish_keyframe_drop(1, false).codec_action(amazon_fix) == .ReleaseWithoutRender
+    }
+}
+
+test "clock remembers timed waits and repeated PTS while bypasses leave the prediction alone" {
+    let state = RenderDecision.new()
+    assert state.decide(output_timing(0, 0))? == .Wait
+    for i in 0..6 {
+        let position_us = 1000 + i.to_i64() * 10000
+        let input = output_timing(position_us, 50000)
+        input.system_time_ns = 50000000 + i.to_i64() * 10000000
+        assert state.decide(input)? == .Wait
+    }
+    let bypass = output_timing(1000000, 100000)
+    bypass.rendered_first = false
+    assert state.decide(bypass)? == .Render { presentation_us: 1099877, release_ns: 1000000000 }
+    bypass.rendered_first = true
+    bypass.decode_only = true
+    assert state.decide(bypass)? == .Skip { presentation_us: 1099877 }
+
+    let input = output_timing(62000, 50000)
+    input.system_time_ns = 111000000
+    assert state.decide(input)? == .Render { presentation_us: 111877, release_ns: 160166666 }
+    input.system_time_ns += 500000
+    assert state.decide(input)? == .Render { presentation_us: 111877, release_ns: 160166666 }
+    let grid = VsyncGrid { sample_ns: 100000000, period_ns: 16666667 }
+    input.vsync = .Some(grid)
+    assert state.decide(input)? == .Render { presentation_us: 111877, release_ns: 153333335 }
+}
+
+priv fn output_error(mut state: RenderDecision, input: OutputTiming) -> u8 {
+    let _ = state.decide(input) catch {
+        std.Overflow {} => { return 1 }
+        InvalidVsyncPeriod {} => { return 2 }
+    }
+    0
+}
+
+test "unsupported math is checked only on reached paths and does not advance timing" {
+    let state = RenderDecision.new()
+    let input = output_timing(1, 0)
+    input.stream_offset_us = std.i64.MIN
+    assert output_error(mut state, input) == 1
+    input.stream_offset_us = 0
+    input.elapsed_now_ms = std.i64.MAX
+    assert output_error(mut state, input) == 1
+    input.decode_only = true
+    input.position_us = 2
+    assert state.decide(input)? == .Skip { presentation_us: 1 }
+    input.decode_only = false
+    input.elapsed_now_ms = 1000
+    input.vsync = .Some(VsyncGrid { sample_ns: 0, period_ns: 0 })
+    assert state.decide(input)? == .Wait
+    input.position_us = 3
+    assert output_error(mut state, input) == 2
+    input.vsync = .None
+    input.system_time_ns = std.i64.MIN
+    assert output_error(mut state, input) == 1
+    input.system_time_ns = 1000000000
+    assert state.decide(input)? == .Render { presentation_us: 1, release_ns: 999998000 }
+}

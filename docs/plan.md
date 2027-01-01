@@ -1,6 +1,6 @@
 # Port SmartTube to Blood
 
-Deliver the full Blood app first on the Fire TV Stick AFTKA (kara), Fire OS 7 build PS7713.5443N, Android 9 API 28, with the 32-bit armeabi-v7a ABI. Check the model, build and ABI before comparing runs. Record any change separately.
+Deliver the full Blood app first on the Fire TV Stick AFTSSS (sheldonp), Fire OS 7 build PS7718.5828N, Android 9 API 28, with the 32-bit armeabi-v7a ABI. Check the model, build and ABI before comparing runs. Record any change separately.
 
 Use the pinned [source revision](https://github.com/julian-perge/SmartTube/tree/a4e27f4b4b3883a6a0ecb91528cf3b899584708a) and its SharedModules and MediaServiceCore revisions as the behavioral reference. An older installed app does not change the feature set. Keep APKs, recordings and personal data outside Git. The checkout must have no sibling overrides from [settings.gradle](../settings.gradle).
 
@@ -90,7 +90,7 @@ New content takes precedence over live and Shorts labels. Upcoming videos also u
 
 ## Browse card bounds
 
-Compare the first two fully visible cards in the settled left-to-right Browse row on AFTKA. The reference screen is 1920 by 1080 at 320 dpi. Measure the title, content and clip heights before zoom. The captured values are 92, 72 and 41 pixels. The model rejects other measurements and columns.
+Compare the first two fully visible cards in the settled left-to-right Browse row on AFTSSS. The reference screen is 1920 by 1080 at 320 dpi. Measure the title, content and clip heights before zoom. The model uses fixed heights of 92, 72 and 41 pixels from the earlier AFTKA measurements. On AFTSSS, compare the resulting rectangles with the hierarchy for each focus state. The model rejects other measurements and columns.
 
 `GridFragmentHelper` distributes the spare row width across the cards. `BaseCardView` pivots the focus zoom about the main image. Use the compiled Leanback small zoom fraction when rounding each edge. Substituting a literal 1.10 moves the title top by one pixel. Check the image, clip strip, information field and both text rectangles in the focused and unfocused states. Leave text measurement, artwork, transitions and other layouts with the original renderer.
 
@@ -128,7 +128,7 @@ Keep captures private. This check does not compare text content, progress percen
 
 ## Fire TV focus replay
 
-Start on the first card of the first row in the original F-Droid debug app on AFTKA, API 28, at 1920 by 1080 and 320 dpi. Save the initial UI hierarchy and one after each of Right, Left, Down and Up. Keep the captures private.
+Start on the first card of the first row in the original F-Droid debug app on AFTSSS, API 28, at 1920 by 1080 and 320 dpi. Save the initial UI hierarchy and one after each of Right, Left, Down and Up. Keep the captures private.
 
 Name them `ref-before.xml`, `ref-after.xml`, `ref-left.xml`, `ref-down.xml` and `ref-up.xml`. Run `tv replay-fire-focus DIR` on their directory. Expect `(0,0) (0,1) (0,0) (1,0) (0,0)`. Check the row under the outer list because two rows can put their first card at the same bounds.
 
@@ -361,11 +361,19 @@ The manager can restore the previous winner at a group boundary. Flattening grou
 
 Keep a missing left codec error separate from an empty selection. Android still builds the groups, checks the device, applies overrides and starts playback. Removing both video_match files leaves the pair comparisons available.
 
+## Audio timestamp polling
+
+Create one [TimestampPoller](../exoplayer-amzn-2.10.6/blood/timestamp_poll.blood) for each API 28 audio track. Call `poll_due` with monotonic microseconds and the Dolby passthrough flag before a hardware read. When due, pass the same time and flag to `poll` with the raw 32-bit frame position and timestamp in nanoseconds. Supply `.None` for an unsuccessful read. A reset during polling needs a fresh clock reading.
+
+A stale sample can change the stored timestamp without making it available for playback. Check the poll result before accepting or rejecting a sample. Use `has_timestamp` and `is_advancing` to distinguish an available timestamp from a moving clock. Reset on pause and start. Only a new track clears the frame wrap count.
+
+The original player still validates samples and selects the playback position. Removing the poller and its tests leaves those paths unchanged.
+
 ## Fire TV AAC timestamps
 
-Use `aftka_aac_slice` for the measured 48 kHz stereo AAC-LC fixture on AFTKA. Supply the zero-based decoded packet index from the start of the clip, the Android output timestamp in microseconds and the decoded frame count. Each packet contains 1,024 interleaved PCM frames. The decoder has removed one priming packet but its first output timestamp is 21,333 microseconds. Do not subtract that delay again from a timeline that already starts at zero.
+Use `aftka_aac_slice` for the measured 48 kHz stereo AAC-LC fixture on AFTKA and AFTSSS. Supply the zero-based decoded packet index from the start of the clip, the Android output timestamp in microseconds and the decoded frame count. Each packet contains 1,024 interleaved PCM frames. The AFTKA decoder removed one priming packet and reported a first output timestamp of 21,333 microseconds. The AFTSSS run accepted the same mapping within the one-microsecond tolerance. Do not subtract that delay again from a timeline that already starts at zero.
 
-The helper rounds to the nearest sample within one microsecond and checks packet order before calling `pcm_window`. At 30 seconds the first slice starts 256 frames into decoded packet 1,407. The full clip ends halfway through the last packet. Check the packet count and the final submitted length at the caller. Other timestamp conventions, partial packets and sink timing need separate checks.
+The helper rounds to the nearest sample within one microsecond and checks packet order before calling `pcm_window`. At 30 seconds the first slice starts 256 frames into the packet at index 1,406. This is the 1,407th decoded packet. The full clip ends 512 frames into the packet at index 4,687. Check the packet count and the final submitted length at the caller. Other timestamp conventions, partial packets and sink timing need separate checks.
 
 ## Decoded audio frames
 
@@ -482,6 +490,16 @@ After six timestamp changes the clock uses the mean interval since synchronizati
 Pass `.None` when the display period or sample is unavailable, including the original unset sentinel. With a supplied sample and positive period, the clock selects the nearest display refresh, takes the earlier one on a tie and subtracts 80 percent of the period. A nonpositive period or arithmetic overflow rejects the call without advancing the clock.
 
 This calculation does not read a display clock, submit a buffer or measure when a picture appeared. Removing the clock and its tests leaves the decoder queue and player unchanged.
+
+## Video output decisions
+
+For API 28, call [RenderDecision.decide](../exoplayer-amzn-2.10.6/blood/render_decision.blood) for each output attempt, including retries. Pass the raw buffer timestamp and the stream offset separately. The offset changes the timestamp sent to metadata listeners. The raw timestamp drives scheduling. Supply the current playback position, loop start, elapsed clock, last render time and display sample for that attempt.
+
+When the Sony frame drop fix is enabled, use `decide_with_sony_fix(input, true)`. A picture is late below -1,000,000 us and very late below -1,500,000 us. Keep the release timestamp for metadata. Pass the Amazon frame drop setting to `OutputCommand.codec_action`. That setting changes only the timed release sent to the codec to zero.
+
+The first eligible picture can render while paused. Timed attempts update the release clock even when the renderer waits. A keyframe request needs a result from the caller. Pass that result and the request's presentation timestamp to `finish_keyframe_drop`. A successful jump waits for new output. A failed jump drops the current picture. Reset the initial position on a seek and reset the clock when the original release helper restarts.
+
+The caller still owns the codec, surface, callbacks, frame counters and playback state. Arithmetic outside the supported range fails without changing the decision state. Removing these two Blood files leaves the player unchanged.
 
 ## Comparisons
 

@@ -38,6 +38,13 @@ test "remote up and down consumption and finish flags" {
     assert grid_step(2660, 1, 23, 0, 0) == 2660
 }
 
+test "measured clip height is independent of outer card height" {
+    assert valid_card(92, 72, 41) == 1
+    assert valid_card(92, 72, 42) == 0
+    assert valid_card(92, 72, 40) == 0
+    assert valid_card(108, 86, 41) == 0
+}
+
 test "display profile and measured host fields" {
     assert valid_display(1920, 1080, 320) == 1
     assert valid_display(1919, 1080, 320) == 0

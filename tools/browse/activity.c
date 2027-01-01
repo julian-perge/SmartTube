@@ -111,6 +111,12 @@ static bool draw(struct Screen *s, uint32_t token) {
         CHECK("title_measure", th > 0);
         int dh = (*env)->CallIntMethod(env, description, getMeasuredHeight);
         CHECK("content_measure", dh > 0);
+        TAKE(jobject, frameView, CALL(card, getChildAt, 0));
+        CHECK("image_type", (*env)->IsInstanceOf(env, frameView, group));
+        TAKE(jobject, clip, CALL(frameView, getChildAt, 0));
+        int ch = (*env)->CallIntMethod(env, clip, getMeasuredHeight);
+        CHECK("clip_measure", ch > 0);
+        CHECK("card_metrics", w2c_grid_valid_card(&s->wasm, th, dh, ch) == 1);
         measurements[col * 2] = th;
         measurements[col * 2 + 1] = dh;
         int *v = values[col];
@@ -124,7 +130,7 @@ static bool draw(struct Screen *s, uint32_t token) {
         int w = (*env)->CallIntMethod(env, card, getMeasuredWidth);
         CHECK("card_width", w == v[7]);
         cards[col] = card;
-        LOG("token=%u col=%d id=%d measured=%dx%d text=%d,%d zoom=%d", token, col, id, w, h, th, dh, v[4]);
+        LOG("token=%u col=%d id=%d measured=%dx%d text=%d,%d clip=%d zoom=%d", token, col, id, w, h, th, dh, ch, v[4]);
     }
     uint32_t pair = w2c_grid_bind_pair(&s->wasm, token, measurements[0], measurements[1],
         measurements[2], measurements[3]);
