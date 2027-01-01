@@ -50,6 +50,7 @@ The [plan](plan.md) starts with SmartTube 33.07 at `a4e27f4b`. M0 and M1 are ope
 | [Ordered video groups](plan.md#ordered-video-groups) | Blood selects a group and track from supplied video candidates offline. Android still filters the input and applies the result. |
 | [DASH format selection](plan.md#dash-format-selection) | The offline selector orders one video or audio set at a time. The original parser still builds manifests and the player still selects tracks. |
 | [DASH seek ranges](plan.md#dash-seek-ranges) | Blood combines the first representation indexes for one period. The original player still supplies manifest updates and live timing. |
+| [DASH manifest refresh](plan.md#dash-manifest-refresh) | The offline fixtures cover three shifts and a gap. Two invalid replacements require fallback. Live availability and queue handling remain separate. |
 | [Finite DASH indexes](plan.md#finite-dash-indexes) | Blood matched 59 lookups and 27 start and duration pairs for fixed templates and expanded timelines. The comparison excludes XML parsing and live updates. |
 | [DASH window timing](plan.md#dash-window-timing) | Blood computes the window offset, duration and raw default from supplied period bounds and a clock reading. Android still obtains and refreshes those inputs. |
 | [DASH default position](plan.md#dash-default-position) | Blood projects a supplied default and snaps to a video segment across periods. It distinguishes a projection past the end from unsupported input. |

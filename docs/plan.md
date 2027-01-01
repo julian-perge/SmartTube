@@ -252,6 +252,12 @@ Intersect the ranges. Ignore text when audio or video is present. A missing inde
 
 If converting a finite index would overflow, use the original player. Keep that failure distinct from a missing index. The player still reads the manifest and determines the live window. Removing the two dash_range files leaves the existing segment indexes intact.
 
+## DASH manifest refresh
+
+[refresh_dash_index](../exoplayer-amzn-2.10.6/blood/dash_refresh.blood) aligns segment numbers across two supplied indexes. Pass the index from the old manifest even if the player has since loaded a separate index. For fixed templates, say whether the period determines the count. The original player evaluates both the old count and the last duration against the new period.
+
+The original holder produced shifts of -82 for overlap, +17 for adjacency and +14 for prepended segments. A gap failed during refresh. A stale queue can fail later during chunk selection. Keep chunk selection and live playback in the original player. Remove both dash_refresh files together to undo this step.
+
 ## Finite DASH indexes
 
 Use [DashIndex](../exoplayer-amzn-2.10.6/blood/dash.blood) for a fixed-duration template with a known period or for a timeline already expanded into individual segments. Pass the timescale in ticks per second, the presentation offset in ticks and the first segment number. Queries and returned times use microseconds.
