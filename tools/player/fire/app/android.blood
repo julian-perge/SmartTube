@@ -33,7 +33,7 @@ priv fn seek(ms: i64, player: (i32, i64) -> i64) -> bool {
     let submitted = player(11, 0) == 1
     let resume = submitted && player(5, 0) == 1
     if submitted && (player(8, 0) != 1 || player(0, 0) != 1) { return false }
-    if player(3, ms) != 1 { return false }
+    if player(3, ms) != 1 || player(18, 0) != 1 { return false }
     !resume || player(6, 0) == 1
 }
 
@@ -44,7 +44,7 @@ test "seek recreates a fed decoder and resumes only after success" {
         if op == 3 { assert value == 30000 }
         1
     })
-    assert ok && calls == [11, 5, 8, 0, 3, 6]
+    assert ok && calls == [11, 5, 8, 0, 3, 18, 6]
     calls.clear()
     assert !seek(30000, { op, _ =>
         calls.push(op)
@@ -59,13 +59,13 @@ test "paused seek replaces the decoder and a fresh decoder seeks directly" {
         calls.push(op)
         if op == 5 { 0 } else { 1 }
     })
-    assert calls == [11, 5, 8, 0, 3]
+    assert calls == [11, 5, 8, 0, 3, 18]
     calls.clear()
     assert seek(30000, { op, _ =>
         calls.push(op)
         if op == 11 { 0 } else { 1 }
     })
-    assert calls == [11, 3]
+    assert calls == [11, 3, 18]
 }
 
 priv fn toggle(player: (i32, i64) -> i64, report: str -> ()) -> bool {
@@ -164,7 +164,7 @@ priv fn window(opening: i32, saved: i64, playing: i32, target_us: i64,
     if opening == 0 {
         let position_us = if target_us >= 0 {
             target_us
-        } else if player(16, 0) > player(15, 0) {
+        } else if player(16, 0) > player(15, 0) && player(5, 0) >= 0 {
             player(17, 0)
         } else { player(4, 1) }
         let position = position_us / 1000
@@ -217,6 +217,7 @@ test "Home saves the last due frame when a later one is queued" {
             let saved = window(0, -1, playing, -1, { op, value =>
                 if op == 16 { return deadline }
                 if op == 15 { return now }
+                if op == 5 { return playing.to_i64() }
                 if op == 17 { return 32200000 }
                 if op == 4 {
                     assert value == 1
@@ -228,6 +229,59 @@ test "Home saves the last due frame when a later one is queued" {
             assert saved == (if now < deadline { 32200 } else { 32300 })
         }
     }
+}
+
+test "repeated EOF Home restores the final picture and still refuses Center" {
+    let deadline: i64 = 1000000000000
+    let now = deadline - 1
+    for target in [-1i64, 99900000, -1] {
+        let saved = window(0, -1, 0, target, { op, value =>
+            if op == 16 { return deadline }
+            if op == 15 { return now }
+            if op == 5 { return -1 }
+            if op == 17 { return 99800000 }
+            if op == 4 {
+                assert value == 1
+                return 99900000
+            }
+            assert op == 8
+            1
+        }, { _ => () })
+        assert saved == 99900
+        assert window(1, saved, 0, -1, { op, value =>
+            if op == 0 { return 1 }
+            assert op == 3 && value == 99900
+            1
+        }, { _ => () }) == 99900
+        assert !toggle({ op, _ =>
+            if op == 1 { return 1 }
+            assert op == 5
+            -1
+        }, { line => assert line == "toggle eos ok=0" })
+        now = deadline
+    }
+}
+
+test "only a successful digit seek clears EOF and Center can then resume" {
+    let ended = true
+    for accepted in [false, true] {
+        assert seek(30000, { op, value =>
+            if op == 5 { return -1 }
+            if op == 3 {
+                assert value == 30000
+                return if accepted { 1 } else { 0 }
+            }
+            assert op != 6
+            if op == 18 { ended = false }
+            1
+        }) == accepted
+        assert ended == !accepted
+    }
+    assert toggle({ op, _ =>
+        if op == 5 { return if ended { -1 } else { 0 } }
+        assert op == 1 || op == 6
+        1
+    }, { line => assert line == "toggle was_playing=0 ok=1" })
 }
 
 test "single press adapter" {
@@ -278,7 +332,7 @@ priv fn output(target_us: i64, player: (i32, i64) -> i64, report: str -> ()) -> 
     }
     let result = player(10, 0)
     report("output_us=$pts target_us=$target_us render=false ok=$result")
-    if result == 1 && target_us >= 0 && player(5, 0) < 0 {
+    if result == 1 && target_us >= 0 && player(19, 0) == 1 {
         report("ended before target_us=$target_us")
         let _ = player(12, 0)
     }
@@ -332,9 +386,30 @@ test "an empty buffer cannot satisfy a pending seek" {
         calls.push(op)
         if op == 9 { return -2 }
         if op == 10 { assert value == 0 }
+        if op == 19 { return 0 }
         1
     }, { line => assert !line.contains("trial=exact_output") })
-    assert delay == 0 && calls == [9, 10, 5]
+    assert delay == 0 && calls == [9, 10, 19]
+}
+
+test "restored EOF decodes preroll and submits the exact final picture" {
+    let now: i64 = 1000000000000
+    let releases: Vec<i64> = []
+    let exact_output = false
+    for pts in [99800000i64, 99900000] {
+        let _ = output(99900000, { op, value =>
+            if op == 9 { return pts }
+            if op == 5 { return -1 }
+            if op == 15 { return now }
+            if op == 13 || op == 14 || op == 16 || op == 19 { return 0 }
+            assert op == 10
+            releases.push(value)
+            if value == 0 { 1 } else { now }
+        }, { line =>
+            if line == "trial=exact_output" { exact_output = true }
+        })
+    }
+    assert exact_output && releases == [0, now]
 }
 
 test "last picture remains eligible and empty EOS fails an outstanding seek" {
@@ -354,7 +429,7 @@ test "last picture remains eligible and empty EOS fails an outstanding seek" {
         let failed = false
         let _ = output(30000000, { op, value =>
             if op == 9 { return pts }
-            if op == 5 { return -1 }
+            if op == 19 { return 1 }
             if op == 12 { failed = true }
             if op == 10 { releases.push(value) }
             1

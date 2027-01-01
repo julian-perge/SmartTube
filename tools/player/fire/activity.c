@@ -19,7 +19,7 @@ typedef struct w2c_env {
     jmethodID discard_output, timed_output;
     int frame, broken;
     int output_index, playing, eos, submitted;
-    int last_output, ended, active;
+    int output_eos, ended, active;
     int64_t target, position, pts;
     int64_t previous_position, queued_ns;
     int64_t anchor_us, anchor_ns;
@@ -178,7 +178,7 @@ static int prepare(Host *h) {
     h->buffers = O(h->player,"getInputBuffers","()[Ljava/nio/ByteBuffer;");
     cls = ref((*e)->FindClass(e,"android/media/MediaCodec$BufferInfo"));
     h->info = construct(cls,"()V");
-    h->last_output = h->ended = 0;
+    h->output_eos = 0;
     h->eos = h->submitted = h->playing = 0;
     h->position = h->previous_position = h->queued_ns = 0;
     h->target = -1;
@@ -225,7 +225,7 @@ static int pump(Host *h) {
     jclass info = ref((*e)->GetObjectClass(e,h->info));
     int flags = checked((*e)->GetIntField(e,h->info,ref((*e)->GetFieldID(e,info,"flags","I"))));
     h->output_index = out;
-    h->last_output = (flags & 4) != 0;
+    h->output_eos = (flags & 4) != 0;
     int size = checked((*e)->GetIntField(e,h->info,ref((*e)->GetFieldID(e,info,"size","I"))));
     require(size >= 0);
     if (size == 0) {
@@ -294,7 +294,7 @@ static int operate(Host *h, u32 op, int64_t value, int64_t *result) {
             require(!failed(h,__LINE__));
         }
         h->output_index = -1;
-        if (h->last_output) {
+        if (h->output_eos) {
             h->playing = 0;
             h->ended = 1;
             h->target = -1;
@@ -313,6 +313,8 @@ static int operate(Host *h, u32 op, int64_t value, int64_t *result) {
     case 15: *result = nano_time(); break;
     case 16: *result = h->queued_ns; break;
     case 17: *result = h->previous_position; break;
+    case 18: h->ended = 0; break;
+    case 19: *result = h->output_eos; break;
     default: return 0;
     }
     return 1;
