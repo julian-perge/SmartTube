@@ -97,3 +97,62 @@ test "DASH refresh checks time and signed shift overflow" {
     let max_time = DashRefreshIndex.Finite { index, count_from_period: false }
     assert refresh_dash_index(max_time, true, late, 0, 0) == .Unsupported
 }
+
+test "DASH refresh prepends a period-derived replacement with unset duration" {
+    let fixed = refresh_fixed(1, 2000000, .None)
+    let prepend = refresh_timeline(17, [4, 6, 8])
+    assert refresh_dash_index(prepend, true, fixed, 0, DASH_TIME_UNSET) == .UseReplacement(14)
+}
+
+test "DASH refresh overlaps a period-derived replacement with unset duration" {
+    let fixed = refresh_fixed(1, 2000000, .None)
+    let prepend = refresh_timeline(17, [4, 6, 8])
+    let overlap = refresh_timeline(16, [-2, 0, 2])
+    let adjacent = refresh_timeline(17, [-2])
+    let gap = refresh_timeline(17, [-3])
+    assert refresh_dash_index(overlap, true, fixed, 0, DASH_TIME_UNSET) == .UseReplacement(16)
+    assert refresh_dash_index(adjacent, true, fixed, 0, DASH_TIME_UNSET) == .UseReplacement(17)
+    assert refresh_dash_index(gap, true, fixed, 0, DASH_TIME_UNSET) == .BehindLiveWindow
+    assert refresh_dash_index(prepend, true, fixed, 0, -1) == .Unsupported
+    let .Finite { index, .. } = overlap else { assert false; return }
+    let invalid = DashRefreshIndex.Finite { index, count_from_period: true }
+    assert refresh_dash_index(prepend, true, invalid, 0, DASH_TIME_UNSET) == .Unsupported
+}
+
+test "DASH refresh rejects overflow at the shifted first segment" {
+    let old = refresh_timeline(1, [0])
+    let first_at_max = refresh_timeline(std.i64.MAX, [0])
+    assert refresh_dash_index(old, true, first_at_max, std.i64.MAX, 0) == .Unsupported
+}
+
+test "DASH refresh rejects overflow at the shifted last segment" {
+    let old = refresh_timeline(1, [0])
+    let last_at_max = refresh_timeline(std.i64.MAX - 1, [0, 2])
+    assert refresh_dash_index(old, true, last_at_max, std.i64.MAX - 1, 0) == .Unsupported
+    assert refresh_dash_index(old, true, last_at_max, std.i64.MAX - 2, 0) == .UseReplacement(0)
+    assert refresh_dash_index(old, true, last_at_max, std.i64.MAX - 3, 0) == .UseReplacement(-1)
+}
+
+test "DASH refresh checks replacement bounds when retaining the shift" {
+    let implicit = refresh_timeline(1, [0])
+    let empty = refresh_timeline(1, [])
+    let last_at_max = refresh_timeline(std.i64.MAX - 1, [0, 2])
+    assert refresh_dash_index(implicit, false, last_at_max, 1, 0) == .Unsupported
+    assert refresh_dash_index(empty, true, last_at_max, 1, 0) == .Unsupported
+    assert refresh_dash_index(.Absent, true, last_at_max, 1, 0) == .NoIndex(1)
+    let template = refresh_fixed(std.i64.MAX - 1, 2000000, .None)
+    assert refresh_dash_index(implicit, false, template, 1, 4000000) == .Unsupported
+    assert refresh_dash_index(empty, true, template, 1, 2000000) == .UseReplacement(1)
+    let longer_snapshot = refresh_fixed(std.i64.MAX - 1, 4000000, .None)
+    assert refresh_dash_index(empty, true, longer_snapshot, 1, DASH_TIME_UNSET) == .UseReplacement(1)
+    let first_at_max = refresh_fixed(std.i64.MAX, 2000000, .None)
+    assert refresh_dash_index(empty, true, first_at_max, 1, DASH_TIME_UNSET) == .Unsupported
+}
+
+test "DASH refresh checks the unbounded fixed lookup when prepend needs it" {
+    let fixed = refresh_fixed(std.i64.MAX, 2000000, .None)
+    let prepend = refresh_timeline(1, [2])
+    let overlap = refresh_timeline(1, [0])
+    assert refresh_dash_index(prepend, true, fixed, 0, DASH_TIME_UNSET) == .Unsupported
+    assert refresh_dash_index(overlap, true, fixed, 0, DASH_TIME_UNSET) == .UseReplacement(1 - std.i64.MAX)
+}

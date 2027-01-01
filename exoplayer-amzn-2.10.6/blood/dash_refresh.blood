@@ -19,7 +19,7 @@ pub fn refresh_dash_index(
     shift: i64, new_period_duration_us: i64,
 ) -> DashRefresh {
     if old_manifest is .Absent { return .NoIndex(shift) }
-    if !old_explicit { return unshifted_dash_refresh(replacement, shift) }
+    if !old_explicit { return unshifted_dash_refresh(replacement, shift, new_period_duration_us) }
     let .Finite { index, count_from_period } = old_manifest else { return .Unsupported }
     if count_from_period {
         let .Some(current) = dash_index_for_period(index, new_period_duration_us) else { return .Unsupported }
@@ -28,7 +28,14 @@ pub fn refresh_dash_index(
     align_dash_refresh(index, replacement, shift, new_period_duration_us)
 }
 
-priv fn unshifted_dash_refresh(replacement: DashRefreshIndex, shift: i64) -> DashRefresh {
+priv fn unshifted_dash_refresh(replacement: DashRefreshIndex, shift: i64, period_us: i64) -> DashRefresh {
+    if replacement is .Finite { index, count_from_period } {
+        if count_from_period && period_us != DASH_TIME_UNSET {
+            let .Some(current) = dash_index_for_period(index, period_us) else { return .Unsupported }
+            return checked_dash_refresh(current, false, shift)
+        }
+        return checked_dash_refresh(index, count_from_period, shift)
+    }
     if replacement is .Absent { .NoIndex(shift) } else { .UseReplacement(shift) }
 }
 
@@ -38,10 +45,20 @@ priv fn dash_index_for_period(index: DashIndex, period_us: i64) -> Option<DashIn
     DashIndex.fixed(scale, 0, index.first, period_us, duration_ticks, .None)
 }
 
+priv fn checked_dash_refresh(index: DashIndex, unbounded: bool, shift: i64) -> DashRefresh {
+    if unbounded && !(index.entries is .Fixed { .. }) { return .Unsupported }
+    let _ = index.first.checked_add(shift) ?? return .Unsupported
+    if !unbounded && index.len() > 0 {
+        let last = index.first + (index.len() - 1)
+        let _ = last.checked_add(shift) ?? return .Unsupported
+    }
+    .UseReplacement(shift)
+}
+
 priv fn align_dash_refresh(
     old: DashIndex, replacement: DashRefreshIndex, shift: i64, period_us: i64,
 ) -> DashRefresh {
-    if old.len() == 0 { return unshifted_dash_refresh(replacement, shift) }
+    if old.len() == 0 { return unshifted_dash_refresh(replacement, shift, period_us) }
     let .Finite { index, count_from_period } = replacement else { return .Unsupported }
     let (old_start, old_end) = if old.entries is .Fixed { .. } {
         if period_us < 0 && period_us != DASH_TIME_UNSET { return .Unsupported }
@@ -53,17 +70,18 @@ priv fn align_dash_refresh(
         let .Finite { first_us, end_us } = summary.bounds else { return .Unsupported }
         (first_us, end_us)
     }
-    if count_from_period {
+    if count_from_period && period_us != DASH_TIME_UNSET {
         let .Some(current) = dash_index_for_period(index, period_us) else { return .Unsupported }
-        return dash_refresh_shift(old, old_start, old_end, current, shift)
+        return dash_refresh_shift(old, old_start, old_end, current, false, shift)
     }
-    dash_refresh_shift(old, old_start, old_end, index, shift)
+    dash_refresh_shift(old, old_start, old_end, index, count_from_period, shift)
 }
 
 priv fn dash_refresh_shift(
-    old: DashIndex, old_start: i64, old_end: i64, replacement: DashIndex, shift: i64,
+    old: DashIndex, old_start: i64, old_end: i64, replacement: DashIndex, unbounded: bool, shift: i64,
 ) -> DashRefresh {
     let new_start = if replacement.entries is .Fixed { .. } { 0i64 } else {
+        if unbounded { return .Unsupported }
         let .Some(first) = replacement.segment(replacement.first) else { return .Unsupported }
         first.start_us
     }
@@ -73,9 +91,16 @@ priv fn dash_refresh_shift(
     } else if old_end < new_start {
         return .BehindLiveWindow
     } else if new_start < old_start {
-        old.first - replacement.lookup(old_start)
+        let number = if unbounded {
+            let .Fixed { duration_us, .. } = replacement.entries else { return .Unsupported }
+            replacement.first.checked_add(old_start / duration_us) ?? return .Unsupported
+        } else {
+            replacement.lookup(old_start)
+        }
+        old.first - number
     } else {
         old.lookup(new_start) - replacement.first
     }
-    .UseReplacement(shift.checked_add(delta) ?? return .Unsupported)
+    let adjusted_shift = shift.checked_add(delta) ?? return .Unsupported
+    checked_dash_refresh(replacement, unbounded, adjusted_shift)
 }
