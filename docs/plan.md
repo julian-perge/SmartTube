@@ -141,7 +141,7 @@ Run `tv replay-fire-seek DIR` from a native build of `tools/tv`. Keep the logs p
 * Save the eight original debug fixture records in `original.raw`, from opening `silent100seconds.mp4` through the 3,000 ms sample. Press 3 before playback reaches 30 seconds.
 * Save one uninterrupted Media28 sequence in `player.raw`, from the enabled key 10 down through `trial=exact_output`. Use the clip with the preceding sync sample at 25 seconds and 10 frames per second.
 
-Both players must consume 3 and request 30,000 ms. Check the callback, original position and frame advance, all 50 suppressed outputs and the first submitted frame at 30 seconds. Reject a dispatch more than 16,666,667 ns late. The logs cannot establish which frame the original displayed first or when the panel showed either picture.
+Both players must consume 3 and request 30,000 ms. Check the callback, original position and frame advance, all 50 suppressed outputs and the first submitted frame at 30 seconds. The two key-up records must stay together. They can occur before, during or after preroll, before the first visible submission. Reject a dispatch more than 20,000,000 ns early or 16,666,667 ns late. The logs cannot establish which frame the original displayed first or when the panel showed either picture.
 
 ## Number keys
 
